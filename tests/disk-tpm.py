@@ -42,7 +42,7 @@ def boot(expect_prompt, timeout=600):
         if prompted or BOOTED in console:
             break
         stuck = re.search(EMERGENCY, console)
-        assert not stuck, f"the boot stopped: {stuck.group(0) if stuck else ''}"
+        assert not stuck, f"the boot stopped: {stuck.group(0)}"
         assert time.monotonic() < deadline, "neither a prompt nor a boot"
         time.sleep(1)
     assert prompted == expect_prompt, f"passphrase prompt shown: {prompted}"
@@ -51,7 +51,7 @@ def boot(expect_prompt, timeout=600):
     # Then the rest of the boot, bounded the same way.
     while BOOTED not in (console := nuc.get_console_log()):
         stuck = re.search(EMERGENCY, console)
-        assert not stuck, f"the boot stopped: {stuck.group(0) if stuck else ''}"
+        assert not stuck, f"the boot stopped: {stuck.group(0)}"
         assert time.monotonic() < deadline, "no end of the boot"
         time.sleep(1)
     nuc.wait_for_unit("multi-user.target")
