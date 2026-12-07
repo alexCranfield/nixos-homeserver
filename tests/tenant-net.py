@@ -164,6 +164,13 @@ for ns in STAND_INS:
         blocked(http(f"http://{LAN_IP}/", ns), "forward")
         blocked(ping(LAN_IP, ns), "forward")
         blocked(http(f"http://{ROUTER_IP}/", ns), "forward")
+        # TEMPORARY (#221): the state behind a probe that got through on 26.11.
+        print(nuc.execute(
+            "nft list set inet tenant-isolation router-wan;"
+            " systemctl show -p ActiveState,ActiveEnterTimestampMonotonic tenant-router-wan nftables;"
+            " journalctl -b --no-pager -o short-monotonic -u nftables -u tenant-router-wan"
+            " -u tenant-router-wan-refresh | tail -40"
+        )[1])
         blocked(http(f"http://{ROUTER_WAN_IP}/", ns), "forward")
         blocked(http(f"http://{SHARED_IP}/", ns), "forward")
         # Docker has rewritten the destination to the container's 172.x
