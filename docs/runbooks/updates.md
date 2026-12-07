@@ -22,7 +22,7 @@ How a change reaches the nuc:
 `.github/workflows/update-flake-lock.yml`, every Monday at 06:00 UTC
 (Coordinated Universal Time); GitHub may start it late.
 
-- **nixpkgs, weekly.** It moves to the head of the `nixos-26.05` channel,
+- **nixpkgs, weekly.** It moves to the head of the `nixos-26.11` channel,
   which only advances once Hydra, NixOS's build farm, has built and tested it.
 - **The other inputs, monthly.** On the first Monday of the month (day 1 to 7)
   sops-nix, comin, disko and home-manager each move to what their branch held

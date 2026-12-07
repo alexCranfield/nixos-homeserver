@@ -108,7 +108,7 @@ flowchart LR
     admin["Admin's devices"]
     gh["GitHub: main"]
     players["Players"]
-    subgraph nuc["nuc: NixOS 26.05 · encrypted disk, TPM unlock · firewall default deny"]
+    subgraph nuc["nuc: NixOS 26.11 · encrypted disk, TPM unlock · firewall default deny"]
         direction TB
         ts["Tailscale → SSH, key only"]
         comin["comin: deploys main"]

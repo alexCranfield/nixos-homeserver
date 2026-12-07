@@ -65,10 +65,10 @@ pkgs.testers.runNixOSTest {
     client.succeed("install -m 600 ${keys.snakeOilPrivateKey} key")
     client.wait_until_succeeds("${ssh} ops@nuc true", timeout=60)
 
-    with subtest("ops logs in with the key and runs 26.05 on the latest kernel"):
+    with subtest("ops logs in with the key and runs 26.11 on the latest kernel"):
         version = client.succeed("${ssh} ops@nuc nixos-version").strip()
         print(f"nixos-version: {version}")
-        assert version.startswith("26.05"), version
+        assert version.startswith("26.11"), version
         kernel = client.succeed("${ssh} ops@nuc uname -r").strip()
         print(f"kernel: {kernel}")
         assert kernel.startswith("${pkgs.linuxPackages_latest.kernel.version}"), kernel

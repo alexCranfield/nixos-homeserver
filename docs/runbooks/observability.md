@@ -89,8 +89,8 @@ journalctl -u minecraft-status -b
 The player count is blank on the dashboard while the server loads (about two
 minutes after a start). `tests/observability.nix` runs the timer against a
 stand-in server and checks that the dashboard's own queries follow its count.
-`mc-monitor` is built from `modules/observability/mc-monitor.nix`, a copy of
-nixpkgs' package, because nixos-26.05 does not have it yet.
+`mc-monitor` is nixpkgs' package (from 26.11; before that the repo carried a
+copy).
 
 ### Why plain HTTP
 
