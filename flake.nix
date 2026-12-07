@@ -5,7 +5,7 @@
     # Pinned by explicit URL, never the bare name `nixpkgs`. ADR 0007: the
     # workstation's Determinate Nix rewrites the bare name to a FlakeHub
     # snapshot, which would make the workstation and the server disagree.
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
     # Declared now so the lock file is complete and later tickets only wire
     # them up. `follows` keeps a single nixpkgs in the lock rather than one
@@ -21,7 +21,7 @@
     };
 
     home-manager = {
-      url = "github:nix-community/home-manager/release-26.05";
+      url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -121,7 +121,8 @@
       checks.${system} = {
         toplevel = self.nixosConfigurations.nuc.config.system.build.toplevel;
 
-        # Ticket 1.3 (#10): key-only SSH as ops, root refused, 26.05 booted.
+        # Ticket 1.3 (#10): key-only SSH as ops, root refused, the pinned release
+        # (26.11 since #221) booted.
         base-ssh = import ./tests/base-ssh.nix { inherit pkgs inputs nixpkgs; };
 
         # Ticket 1.2 (#9): the partitioning script nixos-anywhere will run.
@@ -283,6 +284,17 @@
           # Claude Code is the one unfree package allowed (#200).
           assert (builtins.tryEval self.nixosConfigurations.nuc.pkgs.claude-code.drvPath).success;
           assert !(builtins.tryEval self.nixosConfigurations.nuc.pkgs.unrar.drvPath).success;
+          # The real host runs every configured tenant VM. The tenants module
+          # switches itself off in a test VM, so a wrong test-VM detection
+          # empties this list without any error: on 26.11 it did (#221).
+          # Removing every tenant, or declaring a microVM outside
+          # homeserver.tenants, would need this changed too.
+          assert
+            let
+              nuc = self.nixosConfigurations.nuc.config;
+              vms = builtins.attrNames nuc.homeserver.tenants.vms;
+            in
+            vms != [ ] && builtins.attrNames nuc.microvm.vms == vms;
           pkgs.runCommand "tenant-names" { } "touch $out";
 
         # Ticket 3.4 (#25): Prometheus scrapes the host, its containers and

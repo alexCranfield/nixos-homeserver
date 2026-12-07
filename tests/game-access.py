@@ -89,7 +89,13 @@ def new_key(user, tags=""):
 with subtest("the nuc, a friend and a member join the tailnet"):
     nuc.wait_for_unit("tailscaled.service")
     nuc.succeed("install -m 600 /dev/null /run/ts-authkey")
-    nuc.succeed(f"printf %s '{new_key('member', '--tags tag:server')}' > /run/ts-authkey")
+    # Reusable: nixpkgs' autoconnect can send the key twice, on Stopped and
+    # again on NeedsLogin while the first login is still in flight, and a
+    # single-use key then fails as "authkey already used" (#221). Key
+    # handling is tests/tailscale.py's, which keeps single-use keys.
+    nuc.succeed(
+        f"printf %s '{new_key('member', '--tags tag:server --reusable')}' > /run/ts-authkey"
+    )
     nuc.succeed("systemctl start tailscaled-autoconnect.service")
     NUC_TS_IP = nuc.succeed("tailscale ip -4").strip()
     print(f"nuc's tailnet address: {NUC_TS_IP}")

@@ -200,9 +200,8 @@ in
     # Grafana reads `admin_password` only when it first creates its database.
     # So that the sops secret stays the password after that too, this sets it
     # again each time Grafana starts, and whenever the secret changes
-    # (hosts/nuc/observability.nix restarts it). `grafana cli` exits 0 even
-    # when it finds no admin user to change, so success is read from what it
-    # prints.
+    # (hosts/nuc/observability.nix restarts it). Success is the server then
+    # accepting the password (see the end of the script).
     #
     # The password is read as Grafana's own file provider reads it, trimmed
     # of spaces and newlines at both ends, so the first start and the later
@@ -225,8 +224,8 @@ in
       };
       path = [
         config.services.grafana.package
+        pkgs.coreutils
         pkgs.curl
-        pkgs.gnugrep
       ];
       script = ''
         password=$(< ${cfg.grafanaAdminPasswordFile})
@@ -252,11 +251,23 @@ in
           exit 1
         fi
 
+        status=0
         out=$(printf '%s\n' "$password" \
           | grafana cli --homepath ${config.services.grafana.dataDir} --config ${grafanaIni} \
-            admin reset-admin-password --password-from-stdin 2>&1)
-        if ! grep -q "Admin password changed successfully" <<< "$out"; then
+            admin reset-admin-password --password-from-stdin 2>&1) || status=$?
+
+        # Success is the server accepting the password, not what the CLI
+        # prints: with Grafana 13 (26.11) the unit saw no success line although
+        # the password had been set (#221), and the CLI exits 0 when there is
+        # no admin user to change. The credentials
+        # go in a header on stdin, never on the command line.
+        auth=$(printf 'admin:%s' "$password" | base64 -w0)
+        code=$(printf 'Authorization: Basic %s\n' "$auth" \
+          | curl -sS -o /dev/null -w '%{http_code}' -H @- \
+            http://127.0.0.1:${toString ports.grafana}/api/user) || code=none
+        if [[ $code != 200 ]]; then
           printf '%s\n' "$out" >&2
+          echo "grafana cli exited $status; the server answered $code to the new password" >&2
           exit 1
         fi
       '';
@@ -305,6 +316,14 @@ in
 
     services.grafana = {
       enable = true;
+      # From Grafana 13 (NixOS 26.11) Prometheus and PostgreSQL are plugins,
+      # no longer built in. Declared here, they come from the Nix store; left
+      # undeclared, Grafana would download them from grafana.com at each start,
+      # unpinned (#221). Declaring them also turns that installer off.
+      declarativePlugins = [
+        pkgs.grafanaPlugins.prometheus
+        (pkgs.callPackage ./grafana-postgresql-datasource.nix { })
+      ];
       settings = {
         server = {
           http_addr = "127.0.0.1";

@@ -96,6 +96,10 @@ The pinned nixpkgs already supports all of this: systemd in the initrd is on
 `settings` for `boot.initrd.luks.devices`. disko does not enrol TPM keys, so D
 adds one command after the first boot.
 
+(2026-12-06, #221: from NixOS 26.11 the systemd initrd is the only one; the
+scripted initrd was removed and `boot.initrd.systemd.enable` can no longer be
+set. Nothing in this decision changes.)
+
 ## Recommendation
 
 **D, if the survey finds a TPM 2.0 (Intel PTT, Platform Trust Technology):**
