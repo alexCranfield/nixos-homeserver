@@ -148,7 +148,9 @@ _build +names:
     # `^*` builds every output of each derivation; an array, so the `*` is
     # never seen by the shell as a glob.
     mapfile -t drvs < <(awk '{ print $2 "^*" }' <<<"$pairs")
-    nix build --no-link "${drvs[@]}"
+    # A failed build prints the end of its log, 25 lines by default: in a VM
+    # test that is the VMs being killed, not the failure (#221).
+    nix build --no-link --log-lines 300 "${drvs[@]}"
 
 # Formatting and lint; part of `check` and the lint shard.
 _lint:
