@@ -283,6 +283,15 @@
           # Claude Code is the one unfree package allowed (#200).
           assert (builtins.tryEval self.nixosConfigurations.nuc.pkgs.claude-code.drvPath).success;
           assert !(builtins.tryEval self.nixosConfigurations.nuc.pkgs.unrar.drvPath).success;
+          # The real host runs every configured tenant VM. The tenants module
+          # switches itself off in a test VM, so a wrong test-VM detection
+          # empties this list without any error: on 26.11 it did (#221).
+          assert
+            let
+              nuc = self.nixosConfigurations.nuc.config;
+              vms = builtins.attrNames nuc.homeserver.tenants.vms;
+            in
+            vms != [ ] && builtins.attrNames nuc.microvm.vms == vms;
           pkgs.runCommand "tenant-names" { } "touch $out";
 
         # Ticket 3.4 (#25): Prometheus scrapes the host, its containers and
