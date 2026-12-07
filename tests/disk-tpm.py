@@ -74,11 +74,14 @@ with subtest("disko formats and mounts the blank disk"):
     nuc.succeed(f"{INSTALLED}/bin/switch-to-configuration boot")
     # That adds the installed system as a second boot menu entry; the default
     # stays the test system. Make it the default, as on the NUC.
-    entry = nuc.succeed(
-        "ls /boot/loader/entries"
-        " | grep -x 'nixos-generation-[0-9]*-specialisation-installed.conf'"
-    ).strip()
-    nuc.succeed(f"bootctl set-default {entry}")
+    # From 26.11 an entry's file name is a hash of its contents, so the entry
+    # is found by its title, which names the specialisation (#221).
+    entries = nuc.succeed(
+        "grep -l '^title .* (installed)$' /boot/loader/entries/*.conf"
+    ).split()
+    assert len(entries) == 1, entries
+    entry = entries[0].rsplit("/", 1)[-1]
+    nuc.succeed(f"bootctl set-default {shlex.quote(entry)}")
 
 with subtest("first boot stops at the passphrase prompt"):
     reboot(expect_prompt=True)
