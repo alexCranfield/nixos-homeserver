@@ -316,6 +316,14 @@ in
 
     services.grafana = {
       enable = true;
+      # From Grafana 13 (NixOS 26.11) Prometheus and PostgreSQL are plugins,
+      # no longer built in. Declared here, they come from the Nix store; left
+      # undeclared, Grafana would download them from grafana.com at each start,
+      # unpinned (#221). Declaring them also turns that installer off.
+      declarativePlugins = [
+        pkgs.grafanaPlugins.prometheus
+        (pkgs.callPackage ./grafana-postgresql-datasource.nix { })
+      ];
       settings = {
         server = {
           http_addr = "127.0.0.1";

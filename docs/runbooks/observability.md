@@ -92,6 +92,14 @@ stand-in server and checks that the dashboard's own queries follow its count.
 `mc-monitor` is nixpkgs' package (from 26.11; before that the repo carried a
 copy).
 
+From Grafana 13 (NixOS 26.11) the Prometheus and PostgreSQL data sources are
+plugins, not built in. Both are declared (`services.grafana.declarativePlugins`
+in `modules/observability/default.nix`), so they come from the Nix store and
+Grafana never downloads a plugin itself. Prometheus's is nixpkgs' package;
+PostgreSQL's is `modules/observability/grafana-postgresql-datasource.nix`,
+grafana.com's archive at a fixed hash, until nixpkgs packages it. A dashboard
+that needs another plugin needs it added there.
+
 ### Why plain HTTP
 
 The browser marks the page "Not secure". The traffic is still encrypted, end
