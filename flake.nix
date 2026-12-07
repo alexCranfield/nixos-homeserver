@@ -121,7 +121,8 @@
       checks.${system} = {
         toplevel = self.nixosConfigurations.nuc.config.system.build.toplevel;
 
-        # Ticket 1.3 (#10): key-only SSH as ops, root refused, 26.05 booted.
+        # Ticket 1.3 (#10): key-only SSH as ops, root refused, the pinned release
+        # (26.11 since #221) booted.
         base-ssh = import ./tests/base-ssh.nix { inherit pkgs inputs nixpkgs; };
 
         # Ticket 1.2 (#9): the partitioning script nixos-anywhere will run.
@@ -286,6 +287,8 @@
           # The real host runs every configured tenant VM. The tenants module
           # switches itself off in a test VM, so a wrong test-VM detection
           # empties this list without any error: on 26.11 it did (#221).
+          # Removing every tenant, or declaring a microVM outside
+          # homeserver.tenants, would need this changed too.
           assert
             let
               nuc = self.nixosConfigurations.nuc.config;
