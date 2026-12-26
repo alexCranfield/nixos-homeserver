@@ -260,6 +260,7 @@ normal busy spells. The values below are the deployed defaults, from the
 | `StackCpuStarved` | threshold | Processes in a stack slice are ready but wait for a core this share of the time | 25 % | 15 m |
 | `DnsNxdomainBurst` | threshold | One device gets more than this many "no such name" answers a minute, and more than 5 times its own 7-day baseline | 10 a minute | 5 m |
 | `DnsQueryLogLarge` | threshold | The DNS query log table with its indexes is larger than | 2 GB | 15 m |
+| `NixosReleaseEnding` | threshold | The running NixOS release reaches its end of life in fewer than this many days ([updates.md](updates.md), "Release upgrades") | 60 days | 1 h |
 
 Notes on a few of them:
 
