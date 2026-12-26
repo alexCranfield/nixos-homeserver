@@ -14,7 +14,8 @@
 # left with saving switched off. The whole run holds the stack's lock
 # (/run/lock/stack-STACK.lock, also taken by the stack unit's up and by
 # stack-rollback), waiting up to 15 minutes for it. (The stack unit's own wait
-# is 10 minutes, so its 15 minute start timeout leaves time for `up --wait`.)
+# is 10 minutes, so its 15 minute start timeout leaves time for `up --wait`,
+# and for its one retry 30 seconds after a failure, #227.)
 #
 # The names, the stack-name check and the configuration copy are in
 # stack-lib.sh, which stack-data.nix puts in front of this file.

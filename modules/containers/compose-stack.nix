@@ -268,8 +268,26 @@ let
   # `up --wait`) rather than starting
   # containers on data being swapped.
   lockedUp =
+    name: "${pkgs.util-linux}/bin/flock -w 600 /run/lock/stack-${name}.lock ${upWithRetry name}";
+
+  # `up --wait`, and once more 30 seconds after a failure (#227). A container
+  # whose first run fails for a moment (Minecraft at boot, before DNS
+  # answered) is restarted by Docker, but `--wait` has already seen it
+  # stopped, as unhealthy; the second try waits for the restarted one. A
+  # container that keeps failing still fails the unit, 30 seconds later.
+  upWithRetry =
     name:
-    "${pkgs.util-linux}/bin/flock -w 600 /run/lock/stack-${name}.lock ${compose name "up --detach --remove-orphans --wait"}";
+    let
+      up = compose name "up --detach --remove-orphans --wait";
+    in
+    pkgs.writeShellScript "stack-${name}-up" ''
+      if ${up}; then
+        exit 0
+      fi
+      echo "stack ${name} did not come up; trying once more in 30 seconds" >&2
+      sleep 30
+      exec ${up}
+    '';
 
   compose =
     name: verb:
@@ -368,8 +386,8 @@ in
             Type = "oneshot";
             RemainAfterExit = true;
             # `--wait`: until each container runs, or is healthy if it has a
-            # healthcheck, so one that exits at once fails the unit. First
-            # starts pull images.
+            # healthcheck, so one that keeps exiting fails the unit (after
+            # the one retry in upWithRetry). First starts pull images.
             ExecStart = lockedUp name;
             ExecStartPost = lib.mkIf (stack.publicPorts != [ ]) (checkPorts name stack);
             ExecReload = [
