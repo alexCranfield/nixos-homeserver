@@ -107,6 +107,51 @@ let
       services = [ "web" ];
       after = [ "test-setup.service" ];
     };
+    # Fails its first start only, as Minecraft did when DNS wasn't up yet at
+    # boot (#227): the first run marks its volume and exits, Docker restarts
+    # it, and the second run serves after 45 seconds, so it is still
+    # "starting" when the retry 30 seconds on begins, as Minecraft's slow
+    # start is. With a healthcheck, as Minecraft's: only
+    # then does `--wait` see the stopped first run as unhealthy. Without one,
+    # it waits for "running", which a restarting container soon is.
+    flaky = {
+      composeFile = pkgs.writeText "compose.yml" ''
+        services:
+          web:
+            image: probe:test
+            pull_policy: never
+            command: ["sh", "-c", "[ -e /state/started ] || { touch /state/started; exit 1; }; sleep 45; exec httpd -f -p 8080 -h /etc"]
+            healthcheck:
+              test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/hostname"]
+              interval: 2s
+              start_period: 60s
+              start_interval: 1s
+            volumes:
+              - state:/state
+        volumes:
+          state: {}
+      '';
+      services = [ "web" ];
+      after = [ "test-setup.service" ];
+    };
+    # Always fails: the negative control, started by the test.
+    broken = {
+      composeFile = pkgs.writeText "compose.yml" ''
+        services:
+          web:
+            image: probe:test
+            pull_policy: never
+            command: ["sh", "-c", "exit 1"]
+            healthcheck:
+              test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/hostname"]
+              interval: 2s
+              start_period: 60s
+              start_interval: 1s
+      '';
+      services = [ "web" ];
+      autoStart = false;
+      after = [ "test-setup.service" ];
+    };
     unbound = {
       composeFile = pkgs.writeText "compose.yml" ''
         services:

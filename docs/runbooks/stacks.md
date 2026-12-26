@@ -162,6 +162,17 @@ unit, which runs `down`; its data directory and its snapshots stay, and
 is snapshotted every night, and `just rollback <stack>` restores one; both
 are in the same runbook.
 
+Starting a stack waits for its containers (`docker compose up --wait`:
+running, or healthy if they have a healthcheck). If that fails, the unit
+tries once more 30 seconds later before it counts as failed (#227). A
+container whose first run dies for a moment, as Minecraft's did at boot
+when DNS wasn't answering yet and its installer couldn't reach CurseForge,
+is restarted by Docker, and the second try waits for that run. A container
+that keeps failing still fails the unit, which posts, about 30 seconds
+later than it used to. The same goes for a deploy, which reloads the unit: a
+container that fails once and then runs deploys without a post, and the
+switch waits the extra 30 seconds.
+
 A deploy that restarts Docker leaves stacks running: the unit wants Docker
 but does not require it, and `live-restore` keeps the containers through the
 daemon restart ([docker.md](docker.md)).
