@@ -35,11 +35,20 @@ def listening(port, proto="t"):
     return sorted({line.split()[3].rsplit(":", 1)[0] for line in out.splitlines()})
 
 
+def posts():
+    """Every post so far, as message text."""
+    files = nuc.succeed("ls /tmp/webhook | grep '[.]json$' || true").split()
+    return [json.loads(nuc.succeed(f"cat /tmp/webhook/{f}"))["content"] for f in files]
+
+
 def crash_posts(name):
     """The posts so far about container `name` crashing, as message text."""
-    files = nuc.succeed("ls /tmp/webhook | grep '[.]json$' || true").split()
-    posts = [json.loads(nuc.succeed(f"cat /tmp/webhook/{f}"))["content"] for f in files]
-    return [p for p in posts if f"{name} crashed" in p]
+    return [p for p in posts() if f"{name} crashed" in p]
+
+
+def failure_posts(unit):
+    """The posts so far saying `unit` failed."""
+    return [p for p in posts() if f"{unit} failed" in p]
 
 
 def kill(name):
@@ -66,19 +75,15 @@ with subtest("stacks start at boot and stay active"):
     # Not started at boot.
     nuc.fail("systemctl is-active stack-unbound.service")
 
-def failure_posts(unit):
-    """The posts so far saying `unit` failed."""
-    files = nuc.succeed("ls /tmp/webhook | grep '[.]json$' || true").split()
-    posts = [json.loads(nuc.succeed(f"cat /tmp/webhook/{f}"))["content"] for f in files]
-    return [p for p in posts if f"{unit} failed" in p]
-
-
 with subtest("a stack whose first start fails, then recovers, ends active (#227)"):
     # As Minecraft at boot on 2026-12-26: the first run exits, Docker restarts
     # it, and the unit must not stay failed or post.
     nuc.wait_for_unit("stack-flaky.service", timeout=180)
     assert int(nuc.succeed("docker inspect -f '{{.RestartCount}}' flaky-web-1").strip()) >= 1
     assert failure_posts("stack-flaky.service") == []
+    # Its first run died while the unit was starting, which the watcher
+    # leaves alone.
+    assert crash_posts("flaky-web-1") == []
 
 with subtest("a stack that keeps failing still fails, and posts"):
     nuc.fail("systemctl start stack-broken.service")
