@@ -439,14 +439,17 @@ sudo -u postgres psql blocky
 
 ### When PostgreSQL is down
 
-Blocky 0.29 tries three times to open the database at start. If PostgreSQL
-is down then, it logs queries to its console ("using console as fallback")
-and keeps answering DNS; it never tries the database again by itself.
-`dns-querylog-reattach` runs every five minutes: if the current Blocky run
-fell back and PostgreSQL answers again, it restarts Blocky onto the log. So
-a start while PostgreSQL is down loses up to about five minutes of the log
-after PostgreSQL returns, plus a second or two without an answer on port 53
-at the restart. DNS availability beats the log. To see it:
+Blocky keeps answering DNS while PostgreSQL is down. Blocky 0.37 (NixOS
+26.11, #221) logs "can't connect to the query log database, retrying" and
+reconnects by itself once PostgreSQL is back; `tests/dns.nix` checks that
+queries reach the log again within 90 seconds.
+
+Blocky 0.29 (NixOS 26.05) instead fell back to logging on its console
+("using console as fallback") and never tried the database again, which is
+what `dns-querylog-reattach` is for: every five minutes, if the current
+Blocky run fell back and PostgreSQL answers, it restarts Blocky onto the
+log. On 0.37 that message never appears, so the unit finds nothing to do;
+it stays until it is removed on purpose. To see it:
 
 ```bash
 journalctl -u dns-querylog-reattach -b
