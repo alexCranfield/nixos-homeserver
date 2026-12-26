@@ -44,6 +44,10 @@ let
         nasProbed = cfg.dnsServers.secondaryTargetsFile != null;
         dnsServed = config.homeserver.dns.listenAddresses != [ ];
         inherit (cfg) tenants;
+        release = {
+          name = config.system.nixos.release;
+          end = import ./release-end.nix config.system.nixos.release;
+        };
       }
     )
   );

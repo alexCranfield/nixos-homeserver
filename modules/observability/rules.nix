@@ -14,7 +14,7 @@
 #   gapGrace  The default grace for scrape gaps, "2m": how long a firing
 #             alert stays firing after its series stops matching (see
 #             `rule` below). `homeserver.alerting.gapGrace` defaults to this.
-#   mkRules   `{ lib, thresholds, gapGrace, watchedUnits, nasProbed, dnsServed, tenants }: { groups = [ ... ]; }`.
+#   mkRules   `{ lib, thresholds, gapGrace, watchedUnits, nasProbed, dnsServed, tenants, release }: { groups = [ ... ]; }`.
 #             `thresholds` is merged over `defaults`, so a caller may give only
 #             the alerts it changes. `gapGrace` is a Prometheus duration and
 #             defaults to the one above. `watchedUnits` lists unit names
@@ -30,6 +30,9 @@
 #             `tenants` is `{ vms; runners; }`, lists of tenant VM names
 #             (`homeserver.alerting.tenants`): the `homeserver-tenants`
 #             group's alerts are included for those VMs only.
+#             `release` is `{ name; end; }`, the NixOS release and its end
+#             of life as a Unix time (./release-end.nix); without it the
+#             `homeserver-updates` group's alert is left out.
 #             The result is rendered to YAML by the caller.
 #
 # Every alert carries the label `severity` (`event` or `threshold`) and the
@@ -133,6 +136,12 @@ let
       value = 2; # restarts of its microvm@ unit in 30 minutes
       for = "0s";
     };
+    # The pinned NixOS release nears its end of life (#224): time to start
+    # the upgrade to the next one.
+    NixosReleaseEnding = {
+      value = 60; # days left
+      for = "1h";
+    };
   };
 
   mkRules =
@@ -144,6 +153,7 @@ let
       nasProbed ? false,
       dnsServed ? false,
       tenants ? { },
+      release ? null,
     }:
     let
       t = lib.recursiveUpdate defaults thresholds;
@@ -206,6 +216,19 @@ let
     {
       # A group left with no rules (homeserver-dns without DNS) is dropped.
       groups = builtins.filter (g: g.rules != [ ]) [
+        {
+          name = "homeserver-updates";
+          rules = lib.optional (release != null) (
+            threshold "NixosReleaseEnding" {
+              # No series: a constant from the configuration and the clock,
+              # so there are no scrape gaps to ride out.
+              rideOutGaps = false;
+              expr = "(vector(${toString release.end}) - time()) / 86400 < ${toString t.NixosReleaseEnding.value}";
+              summary = ''NixOS ${release.name} reaches end of life in {{ $value | printf "%.0f" }} days (alert at ${toString t.NixosReleaseEnding.value})'';
+              description = "Start the upgrade to the next NixOS release (docs/runbooks/updates.md). After the end of life it gets no security fixes.";
+            }
+          );
+        }
         {
           name = "homeserver-events";
           rules = [

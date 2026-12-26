@@ -21,6 +21,10 @@ let
           ];
           runners = [ "tenant-run" ];
         };
+        release = {
+          name = "26.11";
+          end = 8640000; # 100 days after time zero (alert-rules/release.yml)
+        };
         watchedUnits = [
           "sshd"
           "tailscaled"
@@ -35,6 +39,6 @@ pkgs.runCommand "alert-rules" { nativeBuildInputs = [ pkgs.prometheus.cli ]; } '
   cp ${rendered} rules.yml
   cp ${./alert-rules}/*.yml .
   promtool check rules rules.yml
-  promtool test rules events.yml host.yml stacks.yml dns.yml tenants.yml
+  promtool test rules events.yml host.yml stacks.yml dns.yml tenants.yml release.yml
   touch $out
 ''

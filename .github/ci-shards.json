@@ -11,7 +11,8 @@
       "alert-relay",
       "tenant-names",
       "tenant-smoke",
-      "flake-update"
+      "flake-update",
+      "release-end"
     ]
   },
   "alerting": {
