@@ -46,10 +46,11 @@
   # The root is encrypted (ADR 0009, hosts/nuc/disko.nix). systemd in the initrd
   # (early boot environment) is what unlocks it with a TPM (Trusted Platform
   # Module) key, and its TPM support adds the TPM software (tpm2-tss) and units
-  # to the initrd. Both are the 26.05 defaults, stated because the unlock
-  # depends on them. The tpm_crb driver Intel's firmware TPM uses is built into
+  # to the initrd. From 26.11 the systemd initrd is the only one (the scripted
+  # initrd was removed, and setting `boot.initrd.systemd.enable` is an error);
+  # TPM support is the default, stated because the unlock depends on it. The
+  # tpm_crb driver Intel's firmware TPM uses is built into
   # linuxPackages_latest, so no kernel module is involved.
-  boot.initrd.systemd.enable = true;
   boot.initrd.systemd.tpm2.enable = true;
 
   # Records the release at which this machine's persistent state was created.

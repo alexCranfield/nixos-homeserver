@@ -32,8 +32,11 @@
 let
   cfg = config.homeserver.tenants;
   # True in a test node or `just vm`, which import qemu's VM module; the real
-  # host doesn't.
-  inVm = options.virtualisation ? qemu;
+  # host doesn't. `memorySize` is declared only by that module. Not
+  # `virtualisation ? qemu`: from 26.11 every system declares
+  # `virtualisation.qemu.firmware`, which made the real host look like a VM
+  # (#221); the `tenant-names` check now catches that.
+  inVm = options.virtualisation ? memorySize;
   runners = lib.filterAttrs (_: vm: vm.runner) cfg.vms;
   devs = lib.filterAttrs (_: vm: vm.dev) cfg.vms;
 in

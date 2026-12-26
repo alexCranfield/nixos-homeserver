@@ -544,8 +544,12 @@ with subtest("Blocky starts while PostgreSQL is down, and logs again after"):
     nuc.succeed("systemctl restart blocky.service")
     nuc.wait_for_open_port(53, NUC_IP)
     assert dig("example.test") == "192.0.2.10", dig("example.test")
-    # Blocky 0.29's own fallback to logging on its console.
-    nuc.succeed("journalctl -u blocky.service --no-pager | grep -F 'using console as fallback'")
+    # It knows the query log is down: Blocky 0.37 (26.11) keeps retrying the
+    # connection where 0.29 fell back to logging on its console (#221).
+    nuc.succeed(
+        "journalctl -u blocky.service --no-pager"
+        " | grep -F \"can't connect to the query log database, retrying\""
+    )
     nuc.succeed("rm /run/systemd/system/postgresql.service.d/broken.conf && systemctl daemon-reload")
     # The refused starts hit systemd's start limit.
     nuc.succeed("systemctl reset-failed postgresql.service && systemctl start postgresql")

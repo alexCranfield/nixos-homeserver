@@ -44,7 +44,7 @@ let
   textDir = "/var/lib/prometheus-node-exporter-text";
   # The port the Minecraft stack publishes on the host (stacks/minecraft).
   minecraftPort = 25565;
-  mcMonitor = pkgs.callPackage ./mc-monitor.nix { };
+  mcMonitor = pkgs.mc-monitor;
 
   blackboxConfig = (pkgs.formats.yaml { }).generate "blackbox.yml" {
     modules = {

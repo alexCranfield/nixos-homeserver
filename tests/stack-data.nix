@@ -87,6 +87,9 @@ let
         ../modules/containers/compose-stack.nix
       ];
       homeserver.stacks = stackSet;
+      # Never booted, so it holds no state; set only because 26.11 warns
+      # when it is missing.
+      system.stateVersion = lib.trivial.release;
     }).config;
 
   failures =

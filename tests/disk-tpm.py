@@ -42,7 +42,7 @@ def boot(expect_prompt, timeout=600):
         if prompted or BOOTED in console:
             break
         stuck = re.search(EMERGENCY, console)
-        assert not stuck, f"the boot stopped: {stuck.group(0) if stuck else ''}"
+        assert not stuck, f"the boot stopped: {stuck.group(0)}"
         assert time.monotonic() < deadline, "neither a prompt nor a boot"
         time.sleep(1)
     assert prompted == expect_prompt, f"passphrase prompt shown: {prompted}"
@@ -51,7 +51,7 @@ def boot(expect_prompt, timeout=600):
     # Then the rest of the boot, bounded the same way.
     while BOOTED not in (console := nuc.get_console_log()):
         stuck = re.search(EMERGENCY, console)
-        assert not stuck, f"the boot stopped: {stuck.group(0) if stuck else ''}"
+        assert not stuck, f"the boot stopped: {stuck.group(0)}"
         assert time.monotonic() < deadline, "no end of the boot"
         time.sleep(1)
     nuc.wait_for_unit("multi-user.target")
@@ -74,11 +74,14 @@ with subtest("disko formats and mounts the blank disk"):
     nuc.succeed(f"{INSTALLED}/bin/switch-to-configuration boot")
     # That adds the installed system as a second boot menu entry; the default
     # stays the test system. Make it the default, as on the NUC.
-    entry = nuc.succeed(
-        "ls /boot/loader/entries"
-        " | grep -x 'nixos-generation-[0-9]*-specialisation-installed.conf'"
-    ).strip()
-    nuc.succeed(f"bootctl set-default {entry}")
+    # From 26.11 an entry's file name is a hash of its contents, so the entry
+    # is found by its title, which names the specialisation (#221).
+    entries = nuc.succeed(
+        "grep -l '^title .* (installed)$' /boot/loader/entries/*.conf"
+    ).split()
+    assert len(entries) == 1, entries
+    entry = entries[0].rsplit("/", 1)[-1]
+    nuc.succeed(f"bootctl set-default {shlex.quote(entry)}")
 
 with subtest("first boot stops at the passphrase prompt"):
     reboot(expect_prompt=True)
