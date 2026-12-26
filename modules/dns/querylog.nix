@@ -105,13 +105,15 @@ in
       after = [ "dns-querylog-grants.service" ];
     };
 
-    # Blocky 0.29 tries three times, 2 seconds apart, to open the log's
-    # database at start, then carries on logging to its console instead (and
-    # DNS keeps answering). It doesn't try again, so a start while PostgreSQL
-    # is down loses the log until Blocky restarts. Every five minutes, if the
-    # current run of a Blocky unit (queryLogUnits) said it fell back and
-    # PostgreSQL is back, restart it to log again. A restart is a second
-    # without an answer on port 53, so only when needed.
+    # Blocky 0.29 tried three times, 2 seconds apart, to open the log's
+    # database at start, then logged to its console instead (DNS kept
+    # answering) and never tried again. Every five minutes, if the current
+    # run of a Blocky unit (queryLogUnits) said it fell back and PostgreSQL
+    # is back, this restarts it to log again; a restart is a second without
+    # an answer on port 53, so only when needed. Blocky 0.37 (26.11, #221)
+    # retries the database in the background by itself and only falls back
+    # when it can't make a writer at all (a malformed target), so on 0.37
+    # this rarely has anything to do.
     systemd.services.dns-querylog-reattach = {
       description = "Restart Blocky to log queries again, once PostgreSQL is back";
       serviceConfig.Type = "oneshot";
