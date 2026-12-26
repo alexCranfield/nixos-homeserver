@@ -79,7 +79,8 @@ jobs:
           # A failed lookup prints nothing, and `-gt` on nothing is false: not
           # carried. (GITHUB_TOKEN, read-only, is in this step's environment
           # for the script, which removes it before starting any Nix program.)
-          elif [ "$(GH_TOKEN="$GITHUB_TOKEN" gh pr list --head update/flake-lock --state open --json number --jq length)" -gt 0 ] &&
+          # Our own pull request only, not a fork's with the same branch name.
+          elif [ "$(GH_TOKEN="$GITHUB_TOKEN" gh pr list --head update/flake-lock --state open --json isCrossRepository --jq '[.[] | select(.isCrossRepository | not)] | length')" -gt 0 ] &&
             git fetch --depth=1 origin update/flake-lock; then
             git show FETCH_HEAD:flake.lock > "$RUNNER_TEMP/pr.lock"
             if python3 -I scripts/flake_update.py carry --main flake.lock --pr "$RUNNER_TEMP/pr.lock"; then
@@ -131,9 +132,11 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
+      # Not persisted in .git/config: the App's token is used only by the
+      # push below, not left for every later step to read.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -163,7 +166,15 @@ jobs:
           git config user.name "${APP_SLUG}[bot]"
           git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
           auto=$(cat "$RUNNER_TEMP/auto-merge")
-          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          # Our own pull request only: its head branch must be in this
+          # repository. A pull request from a fork can use the same branch
+          # name, and `gh pr list --head` matches by name alone; given
+          # auto-merge, it would merge an outsider's code (#224 review).
+          own_pr() {
+            gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" \
+              --jq "[.[] | select(.head.repo.full_name == \"$GITHUB_REPOSITORY\") | .number] | first // empty"
+          }
+          pr=$(own_pr)
           # Off before the push when this week's update is not nixpkgs-only,
           # so a mixed lock is never on a pull request set to merge itself.
           # Only when it is on (`--disable-auto` errors otherwise); a failure
@@ -176,19 +187,26 @@ jobs:
           cp "$RUNNER_TEMP/in/flake.lock" flake.lock
           git add flake.lock
           git commit -m "Update flake.lock ($today)" -m "Refs #17"
-          git push --force origin "$BRANCH"
+          # The token goes in a header for this one command, not into
+          # .git/config or the remote's URL.
+          basic=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic" \
+            push --force origin "$BRANCH"
+          head=$(git rev-parse HEAD)
           title="Update flake.lock ($today)"
           if [ -n "$pr" ]; then
             gh pr edit "$pr" --title "$title" --body-file "$RUNNER_TEMP/body.md"
           else
             gh pr create --base main --head "$BRANCH" --title "$title" \
               --body-file "$RUNNER_TEMP/body.md" --label dependencies
-            pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+            pr=$(own_pr)
           fi
           test -n "$pr"
           if [ "$auto" = true ]; then
             # Merges once `check` is green on this head; comin deploys it.
-            gh pr merge "$pr" --auto --squash
+            # Only for the commit pushed above: if anything else lands on
+            # the branch first, GitHub refuses.
+            gh pr merge "$pr" --auto --squash --match-head-commit "$head"
             echo "auto-merge on: nixpkgs only"
           else
             echo "auto-merge off: more than nixpkgs moved; waiting for review"

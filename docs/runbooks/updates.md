@@ -54,8 +54,19 @@ run.
 
 A nixpkgs-only update needs nothing: CI (continuous integration) starts by
 itself, since the App opened the pull request, and it merges when green. To
-stop one, turn off auto-merge on the pull request, or close it. The rest of
-this section is for an update that waits for review.
+stop one, turn off auto-merge on the pull request ("Disable auto-merge"), or
+close it. The rest of this section is for an update that waits for review.
+
+Two things to know about one that merges itself:
+
+- **Auto-merge is armed for the commit the workflow pushed.** A later push to
+  `update/flake-lock` by someone with write access (Alex, or another token)
+  does not disarm it on GitHub's side, and that commit would merge once green.
+  Don't push to the branch by hand; turn off its auto-merge first if you must.
+- **It merges only while up to date with `main`** (the ruleset is strict). If
+  anything else merges in the week, the pull request falls behind and waits:
+  press "Update branch", or the next Monday's run replaces it on top of the
+  new `main`.
 
 1. **Check that CI is running.** It starts by itself. If it doesn't (the App
    was missing and the job stopped, say), the Actions tab says why.
@@ -106,7 +117,12 @@ code (ADR 0003):
   token, checkout and artifact actions, git, `gh` and
   `scripts/flake_update.py check` on the runner's own Python. Its
   `GITHUB_TOKEN` only reads; the writing is done with a one-hour token from
-  the GitHub App (below), minted by `actions/create-github-app-token`. `check` refuses a lock that differs from `main`'s in
+  the GitHub App (below), minted by `actions/create-github-app-token`. The
+  token is not saved in the checkout's git configuration: it reaches `git
+  push` as a header for that one command, and `gh` through the last step's
+  environment. The job acts only on a pull request whose head branch is in
+  this repository, never on a fork's with the same branch name, and arms
+  auto-merge for the commit it just pushed (`--match-head-commit`). `check` refuses a lock that differs from `main`'s in
   anything but each node's `rev`, `narHash` and `lastModified`: no new,
   removed or renamed node, no changed wiring between inputs, no other host,
   owner or repository. Commit ids and hashes must be well formed, and every
@@ -264,9 +280,11 @@ nix develop -c python3 -I scripts/flake_update.py update --out /tmp/lock-out --o
 
 - **The GitHub App** and its variable and secret, above.
 - **"Allow auto-merge"** (Settings, General, Pull requests) must be on, or
-  `gh pr merge --auto` is refused and the job fails. Turning it off is the
-  quickest way to stop updates merging themselves; the job then fails each
-  nixpkgs-only week until it is back on, or the workflow is changed.
+  `gh pr merge --auto` is refused and the job fails, after it has already
+  pushed and described the pull request (which then says it merges itself,
+  but nothing is armed). To stop updates merging themselves, turn this off
+  and also turn off auto-merge on any open update pull request: whether the
+  setting disarms an already-armed one was not checked.
 - **The `dependencies` label** must exist; the workflow applies it.
 - GitHub turns scheduled workflows off in a public repository after 60 days
   without activity. The Actions tab shows it; re-enable it there.
