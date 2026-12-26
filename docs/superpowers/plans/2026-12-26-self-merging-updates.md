@@ -14,7 +14,7 @@
 
 1. **Create a GitHub App** (Settings → Developer settings → GitHub Apps → New): name e.g. `nixos-homeserver-updates`; no homepage needed; **Webhook off**; repository permissions **Contents: Read and write**, **Pull requests: Read and write** (Metadata read is automatic), nothing else; "Only on this account". Generate a private key (a `.pem` download).
 2. **Install it on `nixos-homeserver` only** ("Only select repositories").
-3. **Add to the repository** (Settings → Secrets and variables → Actions): variable `UPDATE_APP_ID` (the App ID), secret `UPDATE_APP_PRIVATE_KEY` (the whole `.pem`). Then delete the downloaded `.pem`, or keep it in the password manager. It is never pasted into chat.
+3. **Add to the repository** (Settings → Secrets and variables → Actions): variable `UPDATE_APP_CLIENT_ID` (the App's **Client ID**, on its settings page; `create-github-app-token` deprecated the App ID), secret `UPDATE_APP_PRIVATE_KEY` (the whole `.pem`). Then delete the downloaded `.pem`, or keep it in the password manager. It is never pasted into chat.
 4. **Turn on "Allow auto-merge"** (Settings → General → Pull requests).
 5. **Review and merge this plan's pull request** (it changes the merge rules themselves, so it does not merge itself).
 
@@ -47,7 +47,7 @@
 
 **Files:** `.github/workflows/update-flake-lock.yml`.
 
-- [ ] `pr` job: a first step `actions/create-github-app-token` (pinned SHA) with `app-id: ${{ vars.UPDATE_APP_ID }}`, `private-key: ${{ secrets.UPDATE_APP_PRIVATE_KEY }}`, scoped to this repository; checkout and `gh` use its token; commits authored as the App's bot user.
+- [ ] `pr` job: a first step `actions/create-github-app-token` (pinned SHA) with `client-id: ${{ vars.UPDATE_APP_CLIENT_ID }}`, `private-key: ${{ secrets.UPDATE_APP_PRIVATE_KEY }}`, scoped to this repository; checkout and `gh` use its token; commits authored as the App's bot user.
 - [ ] After opening or updating the pull request: `gh pr merge --auto --squash "$pr"` when `auto-merge` is `true`, else `gh pr merge --disable-auto "$pr" || true`.
 - [ ] If the App variables are missing, fail the job with a clear message rather than falling back to `GITHUB_TOKEN` (which would silently bring back the no-CI pull requests).
 - [ ] The body no longer tells Alex to close and reopen.

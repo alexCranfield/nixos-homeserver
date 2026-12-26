@@ -15,9 +15,13 @@
 # committer sets. The delay is a bet that a hijacked release is noticed and
 # reverted first; it is not a guarantee.
 #
-# A pull request opened with GITHUB_TOKEN does not start other workflows, so CI
-# (continuous integration) does not run on it until someone closes and reopens
-# it. That is deliberate for now; a machine account (#61) would remove it.
+# The `pr` job pushes and opens the pull request with a one-hour token from a
+# GitHub App installed on this repository only (#224): a pull request opened
+# with GITHUB_TOKEN starts no other workflow, so CI (continuous integration)
+# never ran on these until someone closed and reopened them. When the update
+# moves nixpkgs alone, within its release, the job turns on auto-merge and the
+# pull request merges itself once `check` is green; any other update waits for
+# review (ADR 0003).
 name: Update flake.lock
 
 on:
@@ -101,14 +105,35 @@ jobs:
     if: needs.update.outputs.changed == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # GITHUB_TOKEN only reads; the App's token writes.
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     env:
       BRANCH: update/flake-lock
-      GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Refuse to run without the App
+        env:
+          CLIENT_ID: ${{ vars.UPDATE_APP_CLIENT_ID }}
+          HAS_KEY: ${{ secrets.UPDATE_APP_PRIVATE_KEY != '' }}
+        run: |
+          # Falling back to GITHUB_TOKEN would bring back pull requests that
+          # never run CI, so stop instead (docs/runbooks/updates.md).
+          if [ -z "$CLIENT_ID" ] || [ "$HAS_KEY" != true ]; then
+            echo "::error::UPDATE_APP_CLIENT_ID or UPDATE_APP_PRIVATE_KEY is not set (docs/runbooks/updates.md)"
+            exit 1
+          fi
+
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.UPDATE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.UPDATE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.app.outputs.token }}
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -122,24 +147,49 @@ jobs:
         run: |
           python3 -I scripts/flake_update.py check \
             --old flake.lock --new "$RUNNER_TEMP/in/flake.lock" \
-            --report "$RUNNER_TEMP/in/report.md" --body "$RUNNER_TEMP/body.md"
+            --report "$RUNNER_TEMP/in/report.md" --body "$RUNNER_TEMP/body.md" \
+            --auto-merge "$RUNNER_TEMP/auto-merge"
 
       - name: Push the branch and open or update the pull request
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
           set -euo pipefail
           today=$(date -u +%Y-%m-%d)
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Commits as the App's own bot user, which the token pushes as.
+          bot_id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)
+          test -n "$bot_id"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          auto=$(cat "$RUNNER_TEMP/auto-merge")
+          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          # Off before the push when this week's update is not nixpkgs-only,
+          # so a mixed lock is never on a pull request set to merge itself.
+          # Only when it is on (`--disable-auto` errors otherwise); a failure
+          # to turn it off fails the job.
+          if [ "$auto" != true ] && [ -n "$pr" ] &&
+            [ "$(gh pr view "$pr" --json autoMergeRequest --jq '.autoMergeRequest != null')" = true ]; then
+            gh pr merge "$pr" --disable-auto
+          fi
           git switch -C "$BRANCH"
           cp "$RUNNER_TEMP/in/flake.lock" flake.lock
           git add flake.lock
           git commit -m "Update flake.lock ($today)" -m "Refs #17"
           git push --force origin "$BRANCH"
           title="Update flake.lock ($today)"
-          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
           if [ -n "$pr" ]; then
             gh pr edit "$pr" --title "$title" --body-file "$RUNNER_TEMP/body.md"
           else
             gh pr create --base main --head "$BRANCH" --title "$title" \
               --body-file "$RUNNER_TEMP/body.md" --label dependencies
+            pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          fi
+          test -n "$pr"
+          if [ "$auto" = true ]; then
+            # Merges once `check` is green on this head; comin deploys it.
+            gh pr merge "$pr" --auto --squash
+            echo "auto-merge on: nixpkgs only"
+          else
+            echo "auto-merge off: more than nixpkgs moved; waiting for review"
           fi
