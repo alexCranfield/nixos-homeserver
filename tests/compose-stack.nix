@@ -107,6 +107,37 @@ let
       services = [ "web" ];
       after = [ "test-setup.service" ];
     };
+    # Fails its first start only, as Minecraft did when DNS wasn't up yet at
+    # boot (#227): the first run marks its volume and exits, Docker restarts
+    # it, and the second run serves.
+    flaky = {
+      composeFile = pkgs.writeText "compose.yml" ''
+        services:
+          web:
+            image: probe:test
+            pull_policy: never
+            command: ["sh", "-c", "[ -e /state/started ] || { touch /state/started; exit 1; }; exec httpd -f -p 8080 -h /etc"]
+            volumes:
+              - state:/state
+        volumes:
+          state: {}
+      '';
+      services = [ "web" ];
+      after = [ "test-setup.service" ];
+    };
+    # Always fails: the negative control, started by the test.
+    broken = {
+      composeFile = pkgs.writeText "compose.yml" ''
+        services:
+          web:
+            image: probe:test
+            pull_policy: never
+            command: ["sh", "-c", "exit 1"]
+      '';
+      services = [ "web" ];
+      autoStart = false;
+      after = [ "test-setup.service" ];
+    };
     unbound = {
       composeFile = pkgs.writeText "compose.yml" ''
         services:

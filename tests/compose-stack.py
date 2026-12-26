@@ -66,6 +66,29 @@ with subtest("stacks start at boot and stay active"):
     # Not started at boot.
     nuc.fail("systemctl is-active stack-unbound.service")
 
+def failure_posts(unit):
+    """The posts so far saying `unit` failed."""
+    files = nuc.succeed("ls /tmp/webhook | grep '[.]json$' || true").split()
+    posts = [json.loads(nuc.succeed(f"cat /tmp/webhook/{f}"))["content"] for f in files]
+    return [p for p in posts if f"{unit} failed" in p]
+
+
+with subtest("a stack whose first start fails, then recovers, ends active (#227)"):
+    # As Minecraft at boot on 2026-12-26: the first run exits, Docker restarts
+    # it, and the unit must not stay failed or post.
+    nuc.wait_for_unit("stack-flaky.service", timeout=180)
+    assert int(nuc.succeed("docker inspect -f '{{.RestartCount}}' flaky-web-1").strip()) >= 1
+    assert failure_posts("stack-flaky.service") == []
+
+with subtest("a stack that keeps failing still fails, and posts"):
+    nuc.fail("systemctl start stack-broken.service")
+    nuc.succeed("systemctl is-failed stack-broken.service")
+    nuc.wait_until_succeeds(
+        "ls /tmp/webhook/*.json | xargs grep -l 'stack-broken.service failed'", timeout=60
+    )
+    # Its container would go on restarting under `unless-stopped`.
+    nuc.succeed("docker rm -f broken-web-1")
+
 with subtest("files land in /etc/stacks, and .env is not in the store"):
     nuc.succeed("test -f /etc/stacks/fixture/compose.yml")
     nuc.succeed("test -f /etc/stacks/fixture/override.yml")
