@@ -35,7 +35,7 @@ def listening(port, proto="t"):
     return sorted({line.split()[3].rsplit(":", 1)[0] for line in out.splitlines()})
 
 
-def posts():
+def all_posts():
     """Every post so far, as message text."""
     files = nuc.succeed("ls /tmp/webhook | grep '[.]json$' || true").split()
     return [json.loads(nuc.succeed(f"cat /tmp/webhook/{f}"))["content"] for f in files]
@@ -43,12 +43,12 @@ def posts():
 
 def crash_posts(name):
     """The posts so far about container `name` crashing, as message text."""
-    return [p for p in posts() if f"{name} crashed" in p]
+    return [p for p in all_posts() if f"{name} crashed" in p]
 
 
 def failure_posts(unit):
     """The posts so far saying `unit` failed."""
-    return [p for p in posts() if f"{unit} failed" in p]
+    return [p for p in all_posts() if f"{unit} failed" in p]
 
 
 def kill(name):
