@@ -84,12 +84,12 @@ pkgs.testers.runNixOSTest {
       homeserver.dns.records."tailnet-check.home.arpa" = [ "192.0.2.53" ];
       homeserver.dns.lists = lib.mkForce {
         ads = [
-          (pkgs.writeText "tailscale-test-ads.txt" ''
+          "${pkgs.writeText "tailscale-test-ads.txt" ''
             ad.test
             doubleclick.net
-          '')
+          ''}"
         ];
-        threats = [ (pkgs.writeText "tailscale-test-threats.txt" "threat.test\n") ];
+        threats = [ "${pkgs.writeText "tailscale-test-threats.txt" "threat.test\n"}" ];
       };
 
       # The host points this at its sops secret (hosts/nuc/tailscale.nix), which
