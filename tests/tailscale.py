@@ -202,7 +202,8 @@ with subtest("DNS answers the LAN and, through the redirect, the tailnet"):
     assert dns_rules == [
         'iifname "lan0" tcp dport 53 accept',
         'iifname "lan0" udp dport 53 accept',
-        'iifname "tailscale0" tcp dport 53 accept',
+        # One rule with SSH's port, which only the tailnet reaches.
+        'iifname "tailscale0" tcp dport { 22, 53 } accept',
         'iifname "tailscale0" udp dport 53 accept',
         'iifname "vm-tenant-dev" tcp dport 53 accept',
         'iifname "vm-tenant-dev" udp dport 53 accept',
