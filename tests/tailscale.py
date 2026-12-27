@@ -334,7 +334,8 @@ with subtest("SSH is open on tailscale0 only"):
         for line in rules.split("\n")
         if re.search(r"dport (22\b|\{[^}]*\b22\b)", line)
     )
-    assert ssh_rules == ['iifname "tailscale0" tcp dport 22 accept'], ssh_rules
+    # 53 is the redirected DNS (#225).
+    assert ssh_rules == ['iifname "tailscale0" tcp dport { 22, 53 } accept'], ssh_rules
     # No LAN fallback since #14: sshd listens, but the LAN cannot reach it.
     out = headscale.succeed(f"nmap -Pn -p 22 {LAN_IP}")
     print(out)

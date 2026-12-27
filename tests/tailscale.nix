@@ -72,7 +72,7 @@ pkgs.testers.runNixOSTest {
         address = [ "${lanIp}/24" ];
       };
       # The LAN's DNS server on this address, in place of the real one, so the
-      # test can show port 53 is open on the LAN and closed on the tailnet.
+      # test can show port 53 answers on the LAN and, redirected, on the tailnet.
       homeserver.dns.listenAddresses = lib.mkForce [ lanIp ];
       # The host points this at its sops secret (hosts/nuc/dns.nix), which a
       # test VM cannot decrypt; without the file, Blocky's LoadCredential fails
