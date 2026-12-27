@@ -342,6 +342,21 @@ def lock_problems(old, new):
     return problems
 
 
+def nixpkgs_only(old, new):
+    """Whether nixpkgs alone moved, on the branch it followed: the one kind
+    of update that may merge itself once CI is green (#224). Any other node
+    moving, an input of an input included, leaves it for review."""
+    old_nodes, new_nodes = old.get("nodes", {}), new.get("nodes", {})
+    if set(old_nodes) != set(new_nodes):
+        return False
+    moved = {name for name in old_nodes
+             if (old_nodes[name].get("locked") or {}).get("rev")
+             != (new_nodes[name].get("locked") or {}).get("rev")}
+    if moved != {NIXPKGS}:
+        return False
+    return old_nodes[NIXPKGS].get("original") == new_nodes[NIXPKGS].get("original")
+
+
 def cmd_check(args):
     old, new = load(args.old), load(args.new)
     problems = lock_problems(old, new)
@@ -388,14 +403,24 @@ def cmd_check(args):
                     f"{day:%Y-%m-%d} ({(now - day).days} days) | "
                     f"[diff]({compare}) |")
 
+    auto = nixpkgs_only(old, new)
+    if args.auto_merge:
+        pathlib.Path(args.auto_merge).write_text("true\n" if auto else "false\n")
+    merging = (
+        "**This update moves only nixpkgs, within its release, so it merges "
+        "itself once `check` is green** (ADR 0003, #224); comin then deploys "
+        "it. To stop it, turn off auto-merge on this pull request."
+        if auto else
+        "**This update moves more than nixpkgs, so it waits for review** "
+        "(ADR 0003, #224)."
+    )
+
     report = pathlib.Path(args.report).read_text()[:REPORT_LIMIT]
     body = [
         "Automated weekly `flake.lock` update (ticket 2.2, #17; "
         "docs/runbooks/updates.md).",
         "",
-        "**To run CI (continuous integration): close this pull request and "
-        "reopen it.** GitHub does not start workflows for pull requests "
-        "opened by a workflow.",
+        merging,
         "",
         "Review the source diff of every input other than nixpkgs: each runs "
         "as root on the nuc once merged, and comin deploys it within a "
@@ -450,6 +475,8 @@ def main():
     c.add_argument("--report", required=True)
     c.add_argument("--body", required=True)
     c.add_argument("--cooldown-days", type=int, default=7)
+    c.add_argument("--auto-merge",
+                   help="write true or false here: may this update merge itself")
     k = sub.add_parser("carry")
     k.add_argument("--main", required=True)
     k.add_argument("--pr", required=True)

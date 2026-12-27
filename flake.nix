@@ -321,6 +321,25 @@
         # condition has held for its duration, and stays quiet short of it.
         alert-rules = import ./tests/alert-rules.nix { inherit pkgs; };
 
+        # Ticket #224: the end of life of a NixOS release, as the alert
+        # NixosReleaseEnding counts it: the start of the day after it ends.
+        release-end =
+          let
+            end = import ./modules/observability/release-end.nix;
+          in
+          assert end "26.05" == 1798761600; # 2027-01-01, the day after 2026-12-31
+          assert end "26.11" == 1814400000; # 2027-07-01, the day after 2027-06-30
+          assert end "25.11" == 1782864000; # 2026-07-01
+          assert end "29.05" == 1893456000; # 2030-01-01
+          pkgs.runCommand "release-end" { } "touch $out";
+
+        # Ticket #224: the weekly update merges itself only when nixpkgs
+        # alone moved; unit tests of that decision in scripts/flake_update.py.
+        flake-update = pkgs.runCommand "flake-update" { } ''
+          ${pkgs.python3}/bin/python3 -I ${./tests/flake-update.py} ${./scripts}
+          touch $out
+        '';
+
         # Ticket #27: the relay from Alertmanager to Discord, unit-tested.
         alert-relay = import ./tests/alert-relay.nix { inherit pkgs; };
 

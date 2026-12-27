@@ -1,11 +1,12 @@
 # Updates: the weekly `flake.lock` pull request and the reboot window
 
-Tickets 2.2 (#17) and 2.3 (#18), ADR (Architecture Decision Record) 0003.
+Tickets 2.2 (#17), 2.3 (#18) and #224, ADR (Architecture Decision Record) 0003.
 
 Everything the nuc runs is pinned in `flake.lock`: each input to a commit and a
 content hash. Nothing changes until the lock does, and the lock changes only
-through a reviewed pull request. Once one merges, comin deploys it within about
-a minute ([deploy.md](deploy.md)).
+through a pull request: reviewed, except the weekly update that moves nixpkgs
+alone, which merges itself once CI is green (#224). Once one merges, comin
+deploys it within about a minute ([deploy.md](deploy.md)).
 
 How a change reaches the nuc:
 
@@ -35,6 +36,12 @@ How a change reaches the nuc:
 - **Monthly updates are not dropped.** If last week's pull request, still
   open, moved those inputs, this week's run moves them again rather than
   replacing the pull request with a nixpkgs-only one.
+- **nixpkgs alone merges itself.** When nixpkgs is the only node that moved,
+  on the branch it already followed, the workflow turns on auto-merge and the
+  pull request merges once `check` is green; comin then deploys it. Any other
+  input moving, the monthly run included, leaves it for review, with
+  auto-merge turned off before the new commit is pushed. The pull request's
+  description says which.
 - **Nothing to do, nothing opened.** A week with no change opens no pull
   request.
 
@@ -45,10 +52,24 @@ run.
 
 ## Reviewing one
 
-1. **Close the pull request and reopen it.** GitHub does not start workflows,
-   CI (continuous integration) included, for a pull request a workflow opened,
-   and `main` cannot merge without a green `check`. Reopening counts as Alex's
-   action, so CI runs. A machine account (#61) would make this unnecessary.
+A nixpkgs-only update needs nothing: CI (continuous integration) starts by
+itself, since the App opened the pull request, and it merges when green. To
+stop one, turn off auto-merge on the pull request ("Disable auto-merge"), or
+close it. The rest of this section is for an update that waits for review.
+
+Two things to know about one that merges itself:
+
+- **Auto-merge is armed for the commit the workflow pushed.** A later push to
+  `update/flake-lock` by someone with write access (Alex, or another token)
+  does not disarm it on GitHub's side, and that commit would merge once green.
+  Don't push to the branch by hand; turn off its auto-merge first if you must.
+- **It merges only while up to date with `main`** (the ruleset is strict). If
+  anything else merges in the week, the pull request falls behind and waits:
+  press "Update branch", or the next Monday's run replaces it on top of the
+  new `main`.
+
+1. **Check that CI is running.** It starts by itself. If it doesn't (the App
+   was missing and the job stopped, say), the Actions tab says why.
 2. **Read the inputs table.** Every input that moved, with a link to its source
    diff, written by the job that checked them. The commit date beside each comes
    from the lock and is the committer's own, unchecked. For anything but
@@ -58,7 +79,8 @@ run.
    is unchecked.
 3. **Read the package changes** (`nix store diff-closures` between the running
    system and the new one). A kernel series change (7.2 to 7.3, say) needs a
-   reboot to take effect, which is #18's. A Docker change beyond a patch
+   reboot to take effect, which is #18's. A nixpkgs-only update can bring one
+   unreviewed; the reboot window then picks it up as for any other. A Docker change beyond a patch
    release (29.7 to 29.9, say) needs a check after the deploy: `live-restore`
    is supported across patch releases only, and a daemon that cannot reconnect
    leaves its containers running unmanaged. Compare `sudo docker ps` with the
@@ -91,9 +113,16 @@ code (ADR 0003):
   from the locked one on the input's branch. It builds the old and the new
   system to compare them and runs vulnix, then hands the lock and a report to
   the next job as an artifact.
-- **`pr`, write token, from `main` only.** Runs only GitHub's checkout and
-  artifact actions, git, `gh` and `scripts/flake_update.py check` on the
-  runner's own Python. `check` refuses a lock that differs from `main`'s in
+- **`pr`, the App's token, from `main` only.** Runs only GitHub's
+  token, checkout and artifact actions, git, `gh` and
+  `scripts/flake_update.py check` on the runner's own Python. Its
+  `GITHUB_TOKEN` only reads; the writing is done with a one-hour token from
+  the GitHub App (below), minted by `actions/create-github-app-token`. The
+  token is not saved in the checkout's git configuration: it reaches `git
+  push` as a header for that one command, and `gh` through the last step's
+  environment. The job acts only on a pull request whose head branch is in
+  this repository, never on a fork's with the same branch name, and arms
+  auto-merge for the commit it just pushed (`--match-head-commit`). `check` refuses a lock that differs from `main`'s in
   anything but each node's `rev`, `narHash` and `lastModified`: no new,
   removed or renamed node, no changed wiring between inputs, no other host,
   owner or repository. Commit ids and hashes must be well formed, and every
@@ -101,7 +130,9 @@ code (ADR 0003):
   input follows, which rules out a commit that exists only in a fork. It then
   writes the description from the two locks itself. For inputs other than
   nixpkgs it also applies the cooldown again: the update job runs code from the
-  new nixpkgs, so it is not trusted to have done so.
+  new nixpkgs, so it is not trusted to have done so. Last, it decides whether
+  the update may merge itself (`nixpkgs_only`, unit-tested by the
+  `flake-update` check): only nixpkgs moved, on the same branch.
 
 If an input's own lock gains or loses an input, `check` refuses that week's
 update; update it by hand in a reviewed pull request. It can also refuse one
@@ -112,12 +143,45 @@ included; the next run, or a hand update, follows.
 
 `main`'s ruleset needs a green check but no approval, so anything holding a
 write token could merge a green pull request, and comin would deploy it. That
-is why the write token stays away from third-party code, and why nothing merges
-by itself (ADR 0003 records the decision on auto-merge).
+is why the write token stays away from third-party code. Since #224 a
+nixpkgs-only update does merge itself: nixpkgs' channel only advances once
+Hydra, NixOS's build farm, has built and tested it, `check` confirms the new
+commit is on that channel's branch, and CI must pass; anything else still waits
+for review (ADR 0003 records the decision).
+
+### The GitHub App
+
+A pull request opened with a workflow's `GITHUB_TOKEN` starts no other
+workflow, so before #224 CI never ran on these until someone closed and
+reopened them, and #212 and #223 sat for weeks. The `pr` job instead uses a
+GitHub App that Alex owns:
+
+- **Permissions:** Contents and Pull requests, read and write; nothing else.
+  No webhook. Installed on this repository only.
+- **Where its credentials are:** the repository variable
+  `UPDATE_APP_CLIENT_ID` (the App's Client ID) and the Actions secret
+  `UPDATE_APP_PRIVATE_KEY` (its private key, the whole `.pem`). Without
+  either, the job stops with an error rather than falling back to
+  `GITHUB_TOKEN`.
+- **Rotating the key:** generate a new private key on the App's settings
+  page, replace the secret, then delete the old key there.
+- **Its commits** are authored by the App's bot user (`<app>[bot]`).
+- It is not a bypass actor: its pull requests need a green `check` like any
+  other.
 
 Determinate Systems' `update-flake-lock` action was not used: it runs a compiled
 bundle and five more third-party actions in the job with the write token, and
 cannot apply the cooldown. See `docs/q-and-a/security.md`.
+
+## Release upgrades
+
+The weekly update stays within the pinned release (`nixos-26.11`): moving to
+the next one is a reviewed pull request of its own, as #221 was for 26.11. A
+YY.05 release is supported to 31 December, a YY.11 release to 30 June of the
+next year. The alert `NixosReleaseEnding` fires 60 days before
+(`modules/observability/release-end.nix` works out the date from the running
+release), which is the cue to start: the 26.11 upgrade turned up four breaks
+that only CI found (#221), and took most of December.
 
 ## The reboot window
 
@@ -214,10 +278,13 @@ nix develop -c python3 -I scripts/flake_update.py update --out /tmp/lock-out --o
 
 ## Settings it depends on
 
-- **"Allow GitHub Actions to create and approve pull requests"** (Settings,
-  Actions, General) must be on, or `gh pr create` is refused. It also lets
-  workflows approve pull requests, which matters only if `main` ever requires
-  an approval.
+- **The GitHub App** and its variable and secret, above.
+- **"Allow auto-merge"** (Settings, General, Pull requests) must be on, or
+  `gh pr merge --auto` is refused and the job fails, after it has already
+  pushed and described the pull request (which then says it merges itself,
+  but nothing is armed). To stop updates merging themselves, turn this off
+  and also turn off auto-merge on any open update pull request: whether the
+  setting disarms an already-armed one was not checked.
 - **The `dependencies` label** must exist; the workflow applies it.
 - GitHub turns scheduled workflows off in a public repository after 60 days
   without activity. The Actions tab shows it; re-enable it there.

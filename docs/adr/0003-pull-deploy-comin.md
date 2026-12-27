@@ -66,3 +66,18 @@ GitHub-hosted Actions run `nix flake check`, build the system closure and check 
   seen, and is not planned for inputs other than nixpkgs. Pull requests opened
   by the workflow do not start CI until someone closes and reopens them; a
   machine account (#61) would change that. See `docs/runbooks/updates.md`.
+- Amended 2026-12-26 (#224), Alex's decision: **the weekly update merges itself
+  when it moves nixpkgs alone**, on the branch it already followed, once
+  `check` is green; comin then deploys it. "Not planned for inputs other than
+  nixpkgs" stands: any other input moving leaves the pull request for review.
+  Why: the pull requests never started CI, sat for weeks (#212, #223), and the
+  nuc reached the last days of 26.05's support before the 26.11 upgrade began
+  (#221). nixpkgs' channel only advances once Hydra has built and tested it, and
+  `check` confirms the commit is on that branch. The pull request is now opened
+  with a GitHub App's token, not `GITHUB_TOKEN`, so CI starts by itself; the
+  job holding it still runs no third-party code, only GitHub's own token,
+  checkout and artifact actions. An alert 60 days before the release's end of
+  life starts each release upgrade in time. Accepted risk: a nixpkgs commit that
+  passes Hydra and CI but breaks something here deploys unreviewed; the
+  previous generation still boots, and a failed deploy posts to Discord. See
+  `docs/runbooks/updates.md`.

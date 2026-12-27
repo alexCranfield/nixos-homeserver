@@ -75,7 +75,9 @@ arrives as a pull request, squash-merged.
    without his review — that is the whole point of the gate, and direct pushes
    to `main` did not give us it. Merging afterwards is mechanical, so once he
    has approved, say so and merge. Do not merge anything he has not approved,
-   and never approve on his behalf. If a review comment is right, say so and
+   and never approve on his behalf. The one exception is the weekly
+   `flake.lock` pull request when it moves nixpkgs alone: it merges itself once
+   `check` is green (ADR 0003, #224). If a review comment is right, say so and
    fix it; if it is wrong, say why rather than complying.
 5. **Close the issue from the merge**, with the verification comment the
    definition of done requires.

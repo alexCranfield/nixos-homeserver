@@ -1,0 +1,23 @@
+# NixosReleaseEnding (group homeserver-updates, #224). The test renders the
+# rules with a release that ends at 100 days (8640000 s) after time zero, so
+# the alert's condition, under 60 days left, holds from day 40, and with its
+# `for` of 1h it fires by day 41 and not at day 39.
+rule_files:
+  - rules.yml
+evaluation_interval: 15m
+
+tests:
+  - interval: 15m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 39d
+        alertname: NixosReleaseEnding
+        exp_alerts: []
+      - eval_time: 41d
+        alertname: NixosReleaseEnding
+        exp_alerts:
+          - exp_labels:
+              severity: threshold
+            exp_annotations:
+              summary: "NixOS 26.11 reaches end of life in 59 days (alert at 60)"
+              description: "Start the upgrade to the next NixOS release (docs/runbooks/updates.md). After the end of life it gets no security fixes."
