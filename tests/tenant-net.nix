@@ -42,6 +42,8 @@ let
   internetIp = "203.0.113.10";
   routerWanIp = "203.0.113.1";
   sharedIp = "100.100.100.100";
+  # What the stand-in lookup of routerWanIp reads; absent, the lookup fails.
+  wanLookup = "/run/tenant-net/router-wan";
   openPort = 8081;
   publishedPort = 8082;
 
@@ -153,8 +155,10 @@ pkgs.testers.runNixOSTest {
       };
       services.blocky.settings.specialUseDomains.enable = false;
 
-      # The router's public address, which the real machine looks up.
-      homeserver.tenants.routerWanCommand = "echo ${routerWanIp}";
+      # The router's public address, which the real machine looks up. The
+      # lookup fails until the test writes the file, as it does on the real
+      # machine at boot, before the network is up.
+      homeserver.tenants.routerWanCommand = "cat ${wanLookup}";
 
       # A port opened to every interface, as a careless later change might.
       networking.firewall.allowedTCPPorts = [ openPort ];
@@ -310,6 +314,7 @@ pkgs.testers.runNixOSTest {
     INTERNET_IP = ${builtins.toJSON internetIp}
     SHARED_IP = ${builtins.toJSON sharedIp}
     ROUTER_WAN_IP = ${builtins.toJSON routerWanIp}
+    WAN_LOOKUP = ${builtins.toJSON wanLookup}
     OPEN_PORT = ${toString openPort}
     PUBLISHED_PORT = ${toString publishedPort}
     BUSYBOX = "${pkgs.busybox}/bin/busybox"

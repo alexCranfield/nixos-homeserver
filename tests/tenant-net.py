@@ -48,6 +48,26 @@ def blocked(command, chain):
     )
 
 
+def router_wan():
+    """What the set `router-wan` holds, as nft's JSON gives each element.
+
+    Listed, not asked for with `nft get element`, which also finds an address
+    inside the 0.0.0.0/0 the set starts with.
+    """
+    out = json.loads(nuc.succeed("nft -j list set inet tenant-isolation router-wan"))
+    return next(o["set"].get("elem", []) for o in out["nftables"] if "set" in o)
+
+
+def wait_for_router_wan(expected):
+    def holds(_):
+        return router_wan() == expected
+
+    retry(holds, timeout_seconds=30)
+
+
+EVERYTHING = [{"prefix": {"addr": "0.0.0.0", "len": 0}}]
+
+
 start_all()
 for machine in (router, lan, internet):
     machine.wait_for_unit("web.service")
@@ -112,6 +132,24 @@ with subtest("IPv6 a guest sends anyway gets no answer and goes nowhere"):
     # A web server inside one stand-in, as a VM the other must not reach.
     nuc.succeed(f"ip netns exec trun {BUSYBOX} httpd -p 80 -h /etc")
     nuc.wait_until_succeeds(http("http://10.88.0.3/"))
+
+with subtest("until the router's public address is known, the internet is closed"):
+    # The lookup has failed since boot, so nothing has filled the set: a VM
+    # must not reach the router's public address, and as nobody knows which
+    # address that is, nothing else on the internet either (#226).
+    nuc.succeed("journalctl -u tenant-router-wan.service | grep -F 'gave no IPv4 address'")
+    nuc.succeed(http(f"http://{ROUTER_WAN_IP}/"))
+    nuc.succeed(http(f"http://{INTERNET_IP}/"))
+    for ns in STAND_INS:
+        blocked(http(f"http://{ROUTER_WAN_IP}/", ns), "forward")
+        blocked(http(f"http://{INTERNET_IP}/", ns), "forward")
+    assert router_wan() == EVERYTHING, router_wan()
+    # Their DNS doesn't depend on it.
+    nuc.wait_until_succeeds(f"{dig(TENANT_DNS, 'ok.test', 'tdev')} | grep -qx 198.51.100.7", timeout=30)
+    # The first good lookup, here by the timer's own service, opens it.
+    nuc.succeed(f"echo {ROUTER_WAN_IP} > {WAN_LOOKUP}")
+    nuc.succeed("systemctl start tenant-router-wan-refresh.service")
+    assert router_wan() == [ROUTER_WAN_IP], router_wan()
 
 with subtest("negative controls: every target answers from outside the tenants"):
     lan.succeed(http(f"http://{ROUTER_IP}/"))
@@ -187,25 +225,49 @@ with subtest("the tenants' Blocky logs them by their VM names"):
         timeout=90,
     )
 
+with subtest("the router's public address stays closed while it is looked up again"):
+    # What #226 was: each lookup emptied the set and then filled it, so the
+    # address was open for some tens of milliseconds every five minutes. A
+    # steady ping across several lookups gets no answer at all. A reload runs
+    # the same script as the timer's restart, without systemd's limit on
+    # starts in quick succession.
+    out = nuc.succeed(
+        f"ip netns exec tdev ping -4 -q -i 0.002 {ROUTER_WAN_IP} > /tmp/flood & pid=$!; "
+        "for _ in $(seq 20); do systemctl reload tenant-router-wan.service || exit 1; done; "
+        "kill -INT $pid; wait $pid; cat /tmp/flood"
+    )
+    counts = re.search(r"(\d+) packets transmitted, (\d+) received", out)
+    assert counts, f"the ping didn't run: {out}"
+    sent, answered = map(int, counts.groups())
+    print(f"across 20 lookups: {sent} pings sent, {answered} answered")
+    assert sent >= 100, f"too few pings to tell: {out}"
+    assert answered == 0, f"{answered} of {sent} pings answered during the lookups"
+
 with subtest("the router's public address comes back after a reload"):
-    nuc.succeed(f"nft get element inet tenant-isolation router-wan '{{ {ROUTER_WAN_IP} }}'")
+    assert router_wan() == [ROUTER_WAN_IP], router_wan()
     # Negative control: without the address in the set, the console is
     # reachable, which is why it is closed.
     nuc.succeed("nft flush set inet tenant-isolation router-wan")
     nuc.succeed(http(f"http://{ROUTER_WAN_IP}/", "tdev"))
-    # A reload of the ruleset empties the set; the service puts it back.
+    # A reload of the ruleset closes everything again; the service puts the
+    # last address back, even while the lookup fails, so the internet opens
+    # again. A restart does the same.
+    nuc.succeed(f"rm {WAN_LOOKUP}")
+    for verb in ("reload", "restart"):
+        nuc.succeed(f"systemctl {verb} nftables.service")
+        wait_for_router_wan([ROUTER_WAN_IP])
+        blocked(http(f"http://{ROUTER_WAN_IP}/", "tdev"), "forward")
+        nuc.succeed(http(f"http://{INTERNET_IP}/", "tdev"))
+    # The ruleset alone, before the service has run: everything is closed.
+    # The service is stopped so that the reload doesn't reach it.
+    nuc.succeed("systemctl stop tenant-router-wan.timer tenant-router-wan.service")
     nuc.succeed("systemctl reload nftables.service")
-    nuc.wait_until_succeeds(
-        f"nft get element inet tenant-isolation router-wan '{{ {ROUTER_WAN_IP} }}'", timeout=30
-    )
+    assert router_wan() == EVERYTHING, router_wan()
     blocked(http(f"http://{ROUTER_WAN_IP}/", "tdev"), "forward")
-    # A restart of the ruleset empties it too; the service is restarted with
-    # it.
-    nuc.succeed("systemctl restart nftables.service")
-    nuc.wait_until_succeeds(
-        f"nft get element inet tenant-isolation router-wan '{{ {ROUTER_WAN_IP} }}'", timeout=30
-    )
-    blocked(http(f"http://{ROUTER_WAN_IP}/", "tdev"), "forward")
+    blocked(http(f"http://{INTERNET_IP}/", "tdev"), "forward")
+    nuc.succeed("systemctl start tenant-router-wan.timer tenant-router-wan.service")
+    wait_for_router_wan([ROUTER_WAN_IP])
+    nuc.succeed(f"echo {ROUTER_WAN_IP} > {WAN_LOOKUP}")
 
 with subtest("negative control: without the table, the same probes get through"):
     # The system to come back to: once switched, /run/current-system is the
@@ -223,9 +285,7 @@ with subtest("negative control: without the table, the same probes get through")
     nuc.succeed("nft list table inet tenant-isolation")
     blocked(http(f"http://{LAN_IP}/", "tdev"), "forward")
     # Switching back starts the address service again.
-    nuc.wait_until_succeeds(
-        f"nft get element inet tenant-isolation router-wan '{{ {ROUTER_WAN_IP} }}'", timeout=30
-    )
+    wait_for_router_wan([ROUTER_WAN_IP])
 
 with subtest("a test node has the tenants' network but declares no VMs"):
     # A VM inside this one would have no KVM (modules/tenants/default.nix).
