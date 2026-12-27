@@ -50,6 +50,15 @@ in
       '';
     };
 
+    # Unbound can look up any tailnet device's name, for the query log
+    # (./unbound.nix), but a device allowed port 53 must not read them back by
+    # walking the address range. Blocky's special-use names (RFC 6598: Request
+    # for Comments 6598) answer every reverse lookup in 100.64.0.0/10 with "no
+    # such name" before it reaches Unbound; Blocky's own lookups of who is
+    # asking don't pass through there. On by default, and set here because
+    # turning it off would open the names (tests/tailscale.py checks).
+    services.blocky.settings.specialUseDomains.enable = lib.mkDefault true;
+
     networking.firewall.interfaces.tailscale0 = {
       allowedUDPPorts = [ 53 ];
       allowedTCPPorts = [ 53 ];

@@ -121,14 +121,22 @@ with subtest("negative control: without private-address the LAN address comes ba
 
 with subtest("insecureDomains renders Unbound's domain-insecure"):
     conf = nuc.succeed("cat /etc/unbound/unbound.conf")
-    lines = [l.strip() for l in conf.splitlines() if "domain-insecure" in l]
+    # Leaving out the forwarded reverse zones, which are always there.
+    def insecure(conf):
+        return [
+            l.strip()
+            for l in conf.splitlines()
+            if "domain-insecure" in l and "in-addr.arpa" not in l
+        ]
+
+    lines = insecure(conf)
     print(lines)
     assert lines == ['domain-insecure: "example.test."'], lines
     # Control: the configuration without it has none.
     other = nuc.succeed(
         "cat /run/booted-system/specialisation/unprotected/etc/unbound/unbound.conf"
     )
-    assert "domain-insecure" not in other, other
+    assert insecure(other) == [], other
 
 with subtest("home.arpa and reverse lookups go to the router"):
     assert dig("router.home.arpa") == ROUTER_IP, dig("router.home.arpa")
@@ -229,6 +237,16 @@ with subtest("record what Blocky writes for blocks and NXDOMAIN"):
         "group by 1, 2, 3 order by 4 desc"
     ))
     print(psql("select client_ip, client_name, question_name from log_entries where question_name like 'threat.test%'"))
+
+with subtest("the query log names LAN devices from the router"):
+    # The nuc itself, whose DNS probes ask Blocky from its LAN address; the
+    # router calls it nuc.home.arpa. Blocky asks Unbound, which asks the router.
+    nuc.wait_until_succeeds(
+        "sudo -u postgres psql -At blocky -c "
+        f"\"select distinct client_name from log_entries where client_ip = '{NUC_IP}'\""
+        " | grep -qx nuc.home.arpa",
+        timeout=120,
+    )
 
 with subtest("a threat-list lookup becomes a metric naming the client and domain"):
     dig("threat.test")

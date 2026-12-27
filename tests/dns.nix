@@ -172,8 +172,9 @@ pkgs.testers.runNixOSTest {
 
       services.unbound = {
         # No internet, so no root servers: forward everything to the router
-        # stand-in, which plays the internet.
-        settings.forward-zone = lib.mkForce [
+        # stand-in, which plays the internet. Beside the module's own
+        # forwarded reverse zones, which stay.
+        settings.forward-zone = [
           {
             name = ".";
             forward-addr = routerIp;
