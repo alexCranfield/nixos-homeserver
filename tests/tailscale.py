@@ -403,3 +403,44 @@ with subtest("a policy granting port 53 gets Blocky's answers over the tailnet")
         assert out == ["192.0.2.53"], out
         out = client.succeed(dns_query(NUC_TS_IP, "ad.test", tcp, "+short")).split()
         assert out == ["0.0.0.0"], out
+
+
+def tailnet_name_of(ip):
+    # What Tailscale's own resolver calls an address, asked on the nuc.
+    out = nuc.succeed(f"dig +short +time=3 -x {ip} @100.100.100.100").strip()
+    assert out, f"no name for {ip}"
+    return out.rstrip(".")
+
+
+with subtest("the query log names tailnet clients"):
+    CLIENT_NAME = tailnet_name_of(CLIENT_TS_IP)
+    print(f"client's tailnet name: {CLIENT_NAME}")
+    nuc.wait_until_succeeds(
+        "sudo -u postgres psql -At blocky -c "
+        "\"select 1 from log_entries where question_name like 'tailnet-check.home.arpa%'\" | grep -qx 1",
+        timeout=120,
+    )
+    rows = nuc.succeed(
+        "sudo -u postgres psql -At blocky -c "
+        "\"select distinct client_ip, client_name from log_entries where question_name like 'tailnet-check.home.arpa%'\""
+    ).split()
+    print(rows)
+    assert rows == [f"{CLIENT_TS_IP}|{CLIENT_NAME}"], rows
+
+with subtest("clients cannot read tailnet names through Blocky"):
+    # Control: the name exists, from the nuc's own Tailscale resolver.
+    nuc_name = tailnet_name_of(NUC_TS_IP)
+    for ip in (NUC_TS_IP, CLIENT_TS_IP):
+        status, out = client.execute(dns_query(NUC_TS_IP, extra=f"-x {ip}", name=""))
+        print(out)
+        # An answer came back (not a timeout), and it names nothing.
+        assert status == 0, (status, out)
+        assert "ANSWER SECTION" not in out, out
+        assert nuc_name not in out, out
+
+with subtest("dns-watch labels tailnet clients by name"):
+    client.succeed(dns_query(NUC_TS_IP, "threat.test", extra="+short"))
+    metric = f'homeserver_dns_threat_blocks{{client="{CLIENT_NAME}",domain="threat.test"}}'
+    nuc.wait_until_succeeds(
+        f"grep -F '{metric}' /var/lib/prometheus-node-exporter-text/dns-watch.prom", timeout=180
+    )
