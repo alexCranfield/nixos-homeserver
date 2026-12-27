@@ -128,7 +128,7 @@ with subtest("ops logs in over the tailnet by the nuc's MagicDNS name"):
     print(f"SSH_CONNECTION: {conn}")
     assert conn[2] == NUC_TS_IP, conn
 
-with subtest("a full TCP scan over the tailnet finds SSH, the peer API and Serve"):
+with subtest("a full TCP scan over the tailnet finds SSH, DNS, the peer API and Serve"):
     nuc.wait_for_open_port(8080)
     # Grafana, published on the tailnet by Tailscale Serve (#25). Like the peer
     # API, Serve answers inside tailscaled, so the firewall never sees it;
@@ -154,11 +154,12 @@ with subtest("a full TCP scan over the tailnet finds SSH, the peer API and Serve
     PEERAPI = peerapi[0]
     # Alone a scan takes about 2.5 minutes. On CI runners a dropped probe
     # once missed the peer API port (#109's first run), so the scan is
-    # repeated, up to three times, until one scan finds exactly SSH, the peer
-    # API and Serve. Any other port, in any scan, fails the test at once. Three
+    # repeated, up to three times, until one scan finds exactly SSH, DNS
+    # (redirected to Blocky since #225), the peer API and Serve. Any other
+    # port, in any scan, fails the test at once. Three
     # stalled scans (10 minutes each, no ports reported) still fail well
     # within the test's one-hour limit.
-    expected = {22, PEERAPI, 3000}
+    expected = {22, 53, PEERAPI, 3000}
     for attempt in range(1, 4):
         out = client.succeed(
             f"nmap -Pn -p- -T4 --max-retries 1 --host-timeout 10m {NUC_TS_IP}"
@@ -171,26 +172,26 @@ with subtest("a full TCP scan over the tailnet finds SSH, the peer API and Serve
         print(f"scan {attempt} found {sorted(found)}, not all known ports")
     assert found == expected, sorted(found)
 
-with subtest("DNS answers the LAN, not the tailnet"):
-    # Port 53 joins SSH and the rest among the ports the tailnet must not
-    # reach. Checked here, before any access policy, which would otherwise
-    # close it too. `healthcheck.blocky` is answered by Blocky itself, so the
-    # answer doesn't depend on Unbound, which has no internet here.
-    def query(ip, tcp):
-        return f"dig {'+tcp ' if tcp else ''}+time=2 +tries=1 @{ip} healthcheck.blocky"
+def dns_query(ip, name="healthcheck.blocky", tcp=False, extra=""):
+    return f"dig {'+tcp ' if tcp else ''}+time=2 +tries=1 {extra} @{ip} {name}"
 
+
+with subtest("DNS answers the LAN and, through the redirect, the tailnet"):
+    # Port 53 on the tailnet reaches Blocky's LAN address through the
+    # tailnet-dns table (#225); the access policy, not the firewall, decides
+    # who gets that far (below). Checked here, before any policy.
+    # `healthcheck.blocky` is answered by Blocky itself, so the answer doesn't
+    # depend on Unbound, which has no internet here.
     nuc.wait_for_open_port(53, LAN_IP)
     for tcp in (False, True):
-        # Control: the LAN gets an answer.
-        out = headscale.succeed(query(LAN_IP, tcp))
+        out = headscale.succeed(dns_query(LAN_IP, tcp=tcp))
         assert "status: NOERROR" in out, out
-        # The tailnet gets none: dig exits 9 when no server answers.
-        status, out = client.execute(query(NUC_TS_IP, tcp))
+        out = client.succeed(dns_query(NUC_TS_IP, tcp=tcp))
         print(out)
-        assert status == 9, (status, out)
-    # Blocky listens on the LAN address alone; this is the firewall's half.
-    # The tenant VMs' taps open 53 too, for their own Blocky on 10.88.0.1
-    # (ADR 0013); never tailscale0.
+        assert "status: NOERROR" in out, out
+    # Blocky listens on the LAN address alone; the firewall admits 53 on the
+    # LAN, on tailscale0 (after the redirect) and on the tenant VMs' taps,
+    # for their own Blocky on 10.88.0.1 (ADR 0013).
     rules = nuc.succeed("nft list chain inet nixos-fw input-allow")
     dns_rules = sorted(
         line.strip()
@@ -201,6 +202,8 @@ with subtest("DNS answers the LAN, not the tailnet"):
     assert dns_rules == [
         'iifname "lan0" tcp dport 53 accept',
         'iifname "lan0" udp dport 53 accept',
+        'iifname "tailscale0" tcp dport 53 accept',
+        'iifname "tailscale0" udp dport 53 accept',
         'iifname "vm-tenant-dev" tcp dport 53 accept',
         'iifname "vm-tenant-dev" udp dport 53 accept',
         'iifname "vm-tenant-run" tcp dport 53 accept',
@@ -363,3 +366,40 @@ with subtest("stopping the Serve unit removes the port"):
     # Control: started again, it answers again.
     nuc.succeed("systemctl start tailscale-serve-grafana.service")
     client.wait_until_succeeds(f"curl -fsS -m 5 -o /dev/null {url}", timeout=60)
+
+
+# DNS over the tailnet, ticket #225. The policy so far grants test@ TCP 22
+# and 3000.
+def policy_ports(tcp_ports, dns):
+    acls = [
+        {
+            "action": "accept",
+            "src": ["test@"],
+            "proto": "tcp",
+            "dst": [f"tag:server:{tcp_ports}"],
+        }
+    ]
+    if dns:
+        # No proto: UDP and TCP, as the runbook's udp:53 and tcp:53.
+        acls.append({"action": "accept", "src": ["test@"], "dst": ["tag:server:53"]})
+    set_policy(acls)
+
+
+with subtest("a policy without port 53 closes DNS over the tailnet"):
+    # As for a share recipient, who gets the game port alone.
+    policy_ports("22,25565", dns=False)
+    client.wait_until_fails(dns_query(NUC_TS_IP), timeout=60)
+    for tcp in (False, True):
+        status, out = client.execute(dns_query(NUC_TS_IP, tcp=tcp))
+        print(out)
+        # dig exits 9 when no server answers.
+        assert status == 9, (status, out)
+
+with subtest("a policy granting port 53 gets Blocky's answers over the tailnet"):
+    policy_ports("22,25565", dns=True)
+    client.wait_until_succeeds(dns_query(NUC_TS_IP), timeout=60)
+    for tcp in (False, True):
+        out = client.succeed(dns_query(NUC_TS_IP, "tailnet-check.home.arpa", tcp, "+short")).split()
+        assert out == ["192.0.2.53"], out
+        out = client.succeed(dns_query(NUC_TS_IP, "ad.test", tcp, "+short")).split()
+        assert out == ["0.0.0.0"], out

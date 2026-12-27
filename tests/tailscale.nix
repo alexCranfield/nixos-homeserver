@@ -78,6 +78,19 @@ pkgs.testers.runNixOSTest {
       # test VM cannot decrypt; without the file, Blocky's LoadCredential fails
       # and it never opens port 53. tests/dns.nix covers the private names.
       homeserver.dns.privateHostsFile = lib.mkForce null;
+      # DNS over the tailnet (#225): a declared name to look up, and local
+      # lists in place of the real ones, which the build sandbox can't
+      # download. `doubleclick.net` is the name the blocking probe asks for.
+      homeserver.dns.records."tailnet-check.home.arpa" = [ "192.0.2.53" ];
+      homeserver.dns.lists = lib.mkForce {
+        ads = [
+          (pkgs.writeText "tailscale-test-ads.txt" ''
+            ad.test
+            doubleclick.net
+          '')
+        ];
+        threats = [ (pkgs.writeText "tailscale-test-threats.txt" "threat.test\n") ];
+      };
 
       # The host points this at its sops secret (hosts/nuc/tailscale.nix), which
       # a test VM cannot decrypt. The test writes a Headscale key here instead.
