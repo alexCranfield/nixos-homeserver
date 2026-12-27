@@ -26,17 +26,13 @@ in
 {
   options.homeserver.dns.tailnet.enable = lib.mkEnableOption ''
     Blocky for the tailnet: port 53 arriving on tailscale0 goes to Blocky's
-    LAN address (the first of `homeserver.dns.listenAddresses`)
+    LAN address (the first of `homeserver.dns.listenAddresses`). Does
+    nothing while that list is empty, which turns the DNS server off
   '';
 
-  config = lib.mkIf cfg.enable {
-    assertions = [
-      {
-        assertion = dnsCfg.listenAddresses != [ ];
-        message = "homeserver.dns.tailnet.enable needs Blocky on: set homeserver.dns.listenAddresses.";
-      }
-    ];
-
+  # Off with the DNS server itself, which an empty `listenAddresses` means
+  # everywhere in this module: there is no Blocky to send anything to.
+  config = lib.mkIf (cfg.enable && dnsCfg.listenAddresses != [ ]) {
     networking.nftables.tables.tailnet-dns = {
       family = "ip";
       content = ''
