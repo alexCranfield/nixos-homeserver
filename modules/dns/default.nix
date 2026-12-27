@@ -37,6 +37,7 @@ in
 {
   imports = [
     ./querylog.nix
+    ./tailnet.nix
     ./unbound.nix
     ./watch.nix
   ];
@@ -210,8 +211,10 @@ in
       unitConfig.StartLimitIntervalSec = 0;
     };
 
-    # Port 53 on the LAN port only, never on the tailnet. On lan0 rather than
-    # on an address, so IPv6 needs no new rule when it is turned on.
+    # Port 53 on the LAN port. On lan0 rather than on an address, so IPv6
+    # needs no new rule when it is turned on. The tailnet reaches Blocky
+    # through a redirect, limited by the tailnet's access policy
+    # (./tailnet.nix, #225).
     networking.firewall.interfaces.lan0 = {
       allowedUDPPorts = [ 53 ];
       allowedTCPPorts = [ 53 ];
