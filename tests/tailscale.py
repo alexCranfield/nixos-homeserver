@@ -399,7 +399,10 @@ with subtest("a policy without port 53 closes DNS over the tailnet"):
 
 with subtest("a policy granting port 53 gets Blocky's answers over the tailnet"):
     policy_ports("22,25565", dns=True)
-    client.wait_until_succeeds(dns_query(NUC_TS_IP), timeout=60)
+    # Waits on a declared name, not healthcheck.blocky: Blocky answers that one
+    # before it looks up who is asking, and a client's first real lookup waits
+    # for that name.
+    client.wait_until_succeeds(dns_query(NUC_TS_IP, "tailnet-check.home.arpa"), timeout=60)
     for tcp in (False, True):
         out = client.succeed(dns_query(NUC_TS_IP, "tailnet-check.home.arpa", tcp, "+short")).split()
         assert out == ["192.0.2.53"], out
