@@ -30,8 +30,10 @@
 # the set `router-wan`. Until the first lookup after a boot succeeds, nobody
 # knows which address to close, so the set starts as every address and the
 # VMs have no internet (their DNS answers still). A reload of the ruleset
-# brings that start back, and the service puts the last address in its place
-# at once.
+# brings that start back, and is passed on to the service, which puts the last
+# address in its place. systemd doesn't pass it on if the service has failed
+# or is in the middle of a lookup; if it has failed, or that lookup does, the
+# VMs stay offline until the timer's next run, up to five minutes later.
 #
 # The table only drops. An accept in one nftables table doesn't decide for
 # another, so what is let through is opened where NixOS opens everything
@@ -60,10 +62,11 @@ let
   # Puts the last known public address back, then looks it up again and
   # replaces it. A failed lookup leaves the set as it is: the last address, or
   # every address if none has been found since boot. It fails the unit, which
-  # posts, only once lookups have failed for 30 minutes since boot or since
-  # the last success: the router's WAN comes up minutes after its LAN after a
-  # power cut, and a short outage isn't worth a post. A VM test, with no
-  # internet, never gets that far.
+  # posts, only once lookups have failed for 30 minutes with no success in
+  # between: the router's WAN comes up minutes after its LAN after a power
+  # cut, and a short outage isn't worth a post. The time is counted in uptime,
+  # which no clock change moves, and /run is as old as the boot. A VM test,
+  # with no internet, never gets that far.
   #
   # The last address is kept in /run, so it is forgotten at a reboot: a power
   # cut is when the provider is likely to hand out a new one, and opening the
@@ -73,11 +76,11 @@ let
     PATH=${
       lib.makeBinPath [
         pkgs.coreutils
-        pkgs.gnugrep
         pkgs.nftables
       ]
     }:$PATH
     state="$RUNTIME_DIRECTORY/address"
+    failing="$RUNTIME_DIRECTORY/failing-since"
     # Both lines in one `nft -f`, so one transaction: the set is never seen
     # empty. As two commands they left the address open for tens of
     # milliseconds at every lookup (#226).
@@ -87,18 +90,25 @@ let
     add element inet tenant-isolation router-wan { $1 }
     EOF
     }
-    valid() { grep -qxE '([0-9]{1,3}\.){3}[0-9]{1,3}' <<< "$1"; }
-    if [ -s "$state" ] && valid "$(cat "$state")"; then
-      close "$(cat "$state")"
-    fi
+    # An IPv4 address outside the ranges in `closed` below. One inside them
+    # can't be the router's public address, and taking it would open the
+    # internet with the real one still open.
+    valid() {
+      local octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+      local reserved='^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2[0-9]|3[01])|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])|22[4-9]|2[3-5][0-9])\.'
+      [[ $1 =~ ^($octet\.){3}$octet$ ]] && ! [[ $1 =~ $reserved ]]
+    }
+    last=""
+    if [ -s "$state" ]; then last=$(cat "$state"); fi
+    if valid "$last"; then close "$last"; else last=""; fi
     if ! address=$(${cfg.routerWanCommand}) || ! valid "$address"; then
-      echo "the lookup gave no IPv4 address: '$address'" >&2
-      if [ ! -s "$state" ]; then
+      echo "the lookup gave no public IPv4 address: '$address'" >&2
+      if [ -z "$last" ]; then
         echo "no address known since boot: the tenant VMs have no internet" >&2
       fi
       uptime=$(cut -d. -f1 /proc/uptime)
-      last=$(stat -c %Y "$state" 2> /dev/null || echo 0)
-      if [ "$uptime" -lt 1800 ] || [ $(($(date +%s) - last)) -lt 1800 ]; then
+      if [ ! -s "$failing" ]; then echo "$uptime" > "$failing"; fi
+      if [ $((uptime - $(cat "$failing"))) -lt 1800 ]; then
         echo "leaving the set as it is; the timer tries again" >&2
         exit 0
       fi
@@ -107,6 +117,7 @@ let
     fi
     close "$address"
     echo "$address" > "$state"
+    rm -f "$failing"
     echo "router's public address closed to the tenant VMs"
   '';
 
@@ -209,8 +220,9 @@ in
 
     systemd.services.tenant-router-wan = lib.mkIf isolated {
       description = "Close the router's public address to the tenant VMs";
-      # Runs once the ruleset is loaded, and again whenever it is reloaded
-      # or restarted, which closes every address again.
+      # Runs once the ruleset is loaded, and again when it is reloaded or
+      # restarted, which closes every address again (but see the top of this
+      # file for a reload that isn't passed on).
       wantedBy = [
         "nftables.service"
         "multi-user.target"

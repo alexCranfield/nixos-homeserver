@@ -307,9 +307,17 @@ until the router's address is known** (#226). Their DNS still answers.
   comes back; restart the service (below) to look it up now. An address from
   before the reboot isn't used: a power cut is when it is likely to change.
 - **After a reload of the ruleset**, as on every deploy that changes it, the
-  service puts the last address back at once from
-  `/run/tenant-router-wan/address`, whether or not a lookup works. The VMs
-  lose packets for a moment.
+  service normally puts the last address back in a moment, from
+  `/run/tenant-router-wan/address`, before it looks it up again. If the
+  service has already failed, the reload doesn't reach it; if it is in the
+  middle of a lookup, only that lookup's success opens the internet again.
+  Otherwise the VMs stay offline until the next try, up to five minutes later.
+
+While it is closed, connections already open stall too: the rule has no
+exception for them. A plain TCP connection was seen to stall and then carry on
+once the internet opened again. The tenant's SSH session into the dev VM over
+Tailscale should do the same, or drop if it lasts too long, since Tailscale
+needs the VM's internet; that has not been tried.
 
 ```bash
 sudo nft list set inet tenant-isolation router-wan   # one address; 0.0.0.0/0 means closed
@@ -317,12 +325,27 @@ systemctl status tenant-router-wan.service
 sudo systemctl restart tenant-router-wan.service      # look it up now
 ```
 
-A failed lookup leaves the set as it is. Once lookups have failed
-for 30 minutes since boot or since the last success, the unit fails, which
-posts to Discord; a short outage, or the router's WAN coming up a few
-minutes after its LAN after a power cut, doesn't. If the address changes
-while the nuc is up, the new one is open to the VMs until the next good
-lookup.
+A failed lookup leaves the set as it is. So does an answer that can't be a
+public address, such as a private one. Once lookups have failed for 30
+minutes without a success, the unit fails, which posts to Discord; a short
+outage, or the router's WAN coming up a few minutes after its LAN after a
+power cut, doesn't. If the address changes while the nuc is up, the new one is
+open to the VMs until the next good lookup.
+
+**If the lookup service is gone but the internet works**, the VMs stay offline
+after a reboot. Read the public IPv4 address from the router's console and
+write it in by hand (203.0.113.1 here is an example):
+
+```bash
+echo 203.0.113.1 | sudo tee /run/tenant-router-wan/address
+sudo systemctl restart tenant-router-wan.service      # may report a failure: the lookup still fails
+sudo nft list set inet tenant-isolation router-wan    # the address you wrote, not 0.0.0.0/0
+```
+
+Check the address: a wrong one opens the internet with the router's console
+reachable. Nothing refreshes it while the lookup fails, so write it again when
+the provider changes it, and after each reboot. A lookup that works again
+replaces it.
 
 ### DNS
 
