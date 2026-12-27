@@ -449,3 +449,34 @@ with subtest("dns-watch labels tailnet clients by name"):
     nuc.wait_until_succeeds(
         f"grep -F '{metric}' /var/lib/prometheus-node-exporter-text/dns-watch.prom", timeout=180
     )
+
+
+TAILNET_TARGETS = "/run/dns-tailnet/targets.json"
+
+
+def prom_value(query):
+    out = nuc.succeed(
+        f"curl -sfG --data-urlencode 'query={query}' http://127.0.0.1:9090/api/v1/query"
+    )
+    result = json.loads(out)["data"]["result"]
+    return [r["value"][1] for r in result]
+
+
+def wait_prom(query, want, timeout=600):
+    def check(_):
+        got = prom_value(query)
+        print(f"{query} = {got}")
+        return got == [want]
+
+    retry(check, timeout_seconds=timeout)
+
+
+with subtest("the tailnet path is probed"):
+    targets = json.loads(nuc.succeed(f"cat {TAILNET_TARGETS}"))
+    assert targets == [{"targets": [NUC_TS_IP], "labels": {"server": "nuc-tailnet"}}], targets
+    wait_prom('probe_success{job="dns_resolve",server="nuc-tailnet"}', "1")
+    wait_prom('probe_success{job="dns_blocked",server="nuc-tailnet"}', "1")
+    # Negative control: without the output chain the probe's lookups to the
+    # nuc's own tailnet address reach nothing.
+    nuc.succeed("nft delete chain ip tailnet-dns output")
+    wait_prom('probe_success{job="dns_resolve",server="nuc-tailnet"}', "0")

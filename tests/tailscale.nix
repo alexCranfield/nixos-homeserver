@@ -81,7 +81,12 @@ pkgs.testers.runNixOSTest {
       # DNS over the tailnet (#225): a declared name to look up, and local
       # lists in place of the real ones, which the build sandbox can't
       # download. `doubleclick.net` is the name the blocking probe asks for.
-      homeserver.dns.records."tailnet-check.home.arpa" = [ "192.0.2.53" ];
+      homeserver.dns.records = {
+        "tailnet-check.home.arpa" = [ "192.0.2.53" ];
+        # The name the resolving probe asks for, which without the internet
+        # would fail with or without the redirect.
+        "example.com" = [ "192.0.2.30" ];
+      };
       homeserver.dns.lists = lib.mkForce {
         ads = [
           "${pkgs.writeText "tailscale-test-ads.txt" ''
