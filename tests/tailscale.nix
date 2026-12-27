@@ -92,6 +92,9 @@ pkgs.testers.runNixOSTest {
         threats = [ "${pkgs.writeText "tailscale-test-threats.txt" "threat.test\n"}" ];
       };
 
+      # To ask Tailscale's own resolver for names (tests/tailscale.py).
+      environment.systemPackages = [ pkgs.dig ];
+
       # The host points this at its sops secret (hosts/nuc/tailscale.nix), which
       # a test VM cannot decrypt. The test writes a Headscale key here instead.
       services.tailscale.authKeyFile = lib.mkForce "/run/ts-authkey";
