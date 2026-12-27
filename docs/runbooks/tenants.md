@@ -296,22 +296,33 @@ The router answers on its public (WAN, wide area network) address from
 inside the LAN, its console included, so that address is dropped too. It
 changes, so it isn't in the configuration: `tenant-router-wan.service`
 looks it up from Cloudflare's trace page (`https://1.1.1.1/cdn-cgi/trace`)
-every five minutes and keeps it in the set `router-wan`. A reload of the
-ruleset, as on every deploy that changes it, empties the set, and the
-service puts the last address back at once from
-`/var/lib/tenant-router-wan/address`.
+every five minutes and keeps it in the set `router-wan`.
+
+The set starts as `0.0.0.0/0`, every address, so **the VMs have no internet
+until the router's address is known** (#226). Their DNS still answers.
+
+- **After a boot** that lasts until the first good lookup, about a minute
+  after boot. If the router's WAN is down then, the next tries are five
+  minutes apart, so the VMs can stay offline for up to five minutes after it
+  comes back; restart the service (below) to look it up now. An address from
+  before the reboot isn't used: a power cut is when it is likely to change.
+- **After a reload of the ruleset**, as on every deploy that changes it, the
+  service puts the last address back at once from
+  `/run/tenant-router-wan/address`, whether or not a lookup works. The VMs
+  lose packets for a moment.
 
 ```bash
-sudo nft list set inet tenant-isolation router-wan   # one address
+sudo nft list set inet tenant-isolation router-wan   # one address; 0.0.0.0/0 means closed
 systemctl status tenant-router-wan.service
-sudo systemctl reload tenant-router-wan.service       # look it up now
+sudo systemctl restart tenant-router-wan.service      # look it up now
 ```
 
-A failed lookup leaves the last address in place. Once lookups have failed
+A failed lookup leaves the set as it is. Once lookups have failed
 for 30 minutes since boot or since the last success, the unit fails, which
 posts to Discord; a short outage, or the router's WAN coming up a few
-minutes after its LAN after a power cut, doesn't. Between a change of
-address and the next good lookup, the new address is open to the VMs.
+minutes after its LAN after a power cut, doesn't. If the address changes
+while the nuc is up, the new one is open to the VMs until the next good
+lookup.
 
 ### DNS
 

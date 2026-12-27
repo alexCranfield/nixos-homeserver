@@ -68,6 +68,9 @@ What mattered:
    interfaces for that Blocky alone, which extends ADR 0012 (port 53 on
    `lan0` only). Their lookups are filtered, and logged under their VM
    names in the same query log, with the same alerts.
+   *Amended 2026-12-27 (#226):* the router's public address is looked up, so
+   it is unknown for a time after each boot. The VMs have no internet until
+   it is known, rather than reaching the router's console in the meantime.
 3. **Nothing is public.** The store's pages, the class calendar among them,
    stay on the store's own platform, and the jobs update them through its API.
    ADR 0011 stands: nothing on the nuc is reachable from the internet.

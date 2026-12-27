@@ -1,4 +1,5 @@
 # Ticket 6.7 (#197); see tests/tenant-net.nix for the machines.
+import datetime
 import json
 import re
 
@@ -62,7 +63,7 @@ def wait_for_router_wan(expected):
     def holds(_):
         return router_wan() == expected
 
-    retry(holds, timeout_seconds=30)
+    retry(holds, timeout=datetime.timedelta(seconds=30))
 
 
 EVERYTHING = [{"prefix": {"addr": "0.0.0.0", "len": 0}}]
@@ -233,8 +234,10 @@ with subtest("the router's public address stays closed while it is looked up aga
     # starts in quick succession.
     out = nuc.succeed(
         f"ip netns exec tdev ping -4 -q -i 0.002 {ROUTER_WAN_IP} > /tmp/flood & pid=$!; "
-        "for _ in $(seq 20); do systemctl reload tenant-router-wan.service || exit 1; done; "
-        "kill -INT $pid; wait $pid; cat /tmp/flood"
+        "failed=0; for _ in $(seq 20); do systemctl reload tenant-router-wan.service || failed=1; done; "
+        # ping exits non-zero when nothing answered, which is what is wanted.
+        "kill -INT $pid; wait $pid || true; cat /tmp/flood; "
+        "[ $failed = 0 ]"
     )
     counts = re.search(r"(\d+) packets transmitted, (\d+) received", out)
     assert counts, f"the ping didn't run: {out}"
