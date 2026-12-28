@@ -14,9 +14,10 @@ the design in `docs/superpowers/specs/2026-10-29-lan-dns-design.md`. The configu
 ## How a lookup flows
 
 ```
+tailnet device (port 53 on tailscale0, redirected)
+                 |
+                 v
 LAN device --> Blocky (lan0:53) --> Unbound (127.0.0.1:5335) --> root, TLD, authoritative servers
-                 ^
-tailnet device --+  (port 53 on tailscale0, redirected)
                  |
                  +-- on a blocklist ------------> 0.0.0.0 (blocked)
                  +-- a declared local name -----> its address
@@ -40,7 +41,7 @@ storage) is changed by hand to do the same, below.
 
 | Service | Listens on | What it does |
 |---|---|---|
-| Blocky | 192.168.1.131, UDP (User Datagram Protocol) and TCP (Transmission Control Protocol) 53, on `lan0` only; HTTP (Hypertext Transfer Protocol) for its API (application programming interface) and metrics on 127.0.0.1:4000 | Blocks, answers local names, forwards |
+| Blocky | 192.168.1.131, UDP (User Datagram Protocol) and TCP (Transmission Control Protocol) 53 (tailnet devices are redirected to it); HTTP (Hypertext Transfer Protocol) for its API (application programming interface) and metrics on 127.0.0.1:4000 | Blocks, answers local names, forwards |
 | Unbound | 127.0.0.1:5335 | Recursion with DNSSEC (DNS Security Extensions) validation |
 | dnsmasq | 127.0.0.1:5336 | Device names for the query log, for Blocky alone (`modules/dns/client-names.nix`) |
 | Unbound's exporter | 127.0.0.1 | Cache, recursion time and DNSSEC failures for Prometheus |
@@ -290,10 +291,16 @@ nuc is shared with for games, and the tenant, don't.
 - **Who may use it** is the access policy's decision, and which server the
   devices ask is each tailnet's DNS page. Both are set by hand
   ([tailscale.md](tailscale.md#dns-for-devices-away-from-home)).
-- **Nobody reads names back.** The query log names tailnet devices, but a
+- **Names in the log.** Your own devices appear by their tailnet name. The
+  household user's come through a share, and Tailscale may give the nuc a
+  generic name for them, or none, so several devices could count as one in
+  the alerts. That is checked once they are set up; the log's `client_ip`
+  tells them apart either way.
+- **Nobody reads tailnet names back.** A
   device asking for the name of a tailnet address gets "no such name" from
   Blocky, and would from Unbound behind it: only the dnsmasq above knows the
-  names, and no device's question reaches it.
+  names, and no device's question reaches it. The LAN's names are a
+  different matter: any device allowed port 53 can look those up, as at home.
 - **There is no second server**, on purpose
   ([ADR 0012](../adr/0012-lan-dns-blocky-unbound.md)). While the nuc is down
   or rebooting, a device with Tailscale on resolves nothing: **turn Tailscale

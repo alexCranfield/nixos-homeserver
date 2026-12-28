@@ -125,7 +125,11 @@ The design is `docs/superpowers/specs/2026-12-27-tailnet-dns-design.md`.
 - **The firewall no longer keeps the tailnet off port 53; the policy does.**
   The policy lives in Tailscale's console, so a wrong edit there could open
   DNS to a share recipient. They would get filtered lookups, which land in
-  the query log, and no device names.
+  the query log, but also what any LAN device can ask Blocky: the names
+  under `home.arpa`, the private names, and the LAN's device names by
+  walking 192.168.1.0/24. Names of tailnet devices stay closed. The
+  household user's devices can ask for the same, now from anywhere; they
+  already could at home.
 - **No second resolver.** Tailscale is not given a fallback server. It sends
   each lookup to every global nameserver it has at about the same time and
   takes the first answer (`net/dns/resolver/forwarder.go`,

@@ -94,7 +94,7 @@ Once, before #14. Menu names are from the admin console at
 
    The two port 53 entries arrived with #225; see "DNS for devices away from
    home" below. Port 53 never goes in the `autogroup:shared` rule, which
-   covers every friend. The email goes in the console only, never in this
+   covers every friend: it would let them read the LAN's device names. The email goes in the console only, never in this
    repository.
 
    The two game rules arrived with ticket 4.0 (#135). `tcp:25565` is
@@ -193,7 +193,9 @@ port 53, nothing reaches it.
    says on saving if it does not accept that.
 2. **Try it before switching any device's DNS.** From one of your devices,
    then from one of the household user's, using the nuc's address as **that
-   device's own** Tailscale app shows it (a share can get another one):
+   device's own** Tailscale app shows it (a share can get another one). It
+   needs `dig`, so use a laptop, or on a phone an app that can send a lookup
+   to a server you name:
 
    ```bash
    dig +short @<the nuc's 100.x address> example.com        # a real address
@@ -213,7 +215,10 @@ port 53, nothing reaches it.
    Tell them that their lookups on these devices land in the query log, and
    that if nothing loads, turning Tailscale off brings the internet back.
 5. **Check** on mobile data, Wi-Fi off: a site opens, an ad domain does not,
-   and the device appears by name in the DNS dashboard.
+   and the device appears in the DNS dashboard. Yours should appear by name.
+   Note what the household user's appear as: a shared-in device may get a
+   generic name or only an address
+   ([dns.md](dns.md#devices-away-from-home)).
 
 To undo it, remove the nameserver from both DNS pages first, and only then
 port 53 from the policy; the other way round leaves the devices asking a

@@ -148,8 +148,10 @@ with subtest("port 53 is open on the LAN, nothing else is"):
     # Controls: Blocky's HTTP port and Unbound listen, on the nuc's loopback.
     nuc.wait_for_open_port(4000, "127.0.0.1")
     nuc.wait_for_open_port(5335, "127.0.0.1")
+    # The device names' resolver (modules/dns/client-names.nix).
+    nuc.wait_for_open_port(5336, "127.0.0.1")
     # 5432: PostgreSQL, for the query log.
-    for port in (4000, 5335, 5432):
+    for port in (4000, 5335, 5336, 5432):
         client.fail(f"nc -z -w 2 {NUC_IP} {port}")
 
 with subtest("the nuc's own resolver is not Blocky"):
