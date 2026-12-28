@@ -15,6 +15,8 @@ the design in `docs/superpowers/specs/2026-10-29-lan-dns-design.md`. The configu
 
 ```
 LAN device --> Blocky (lan0:53) --> Unbound (127.0.0.1:5335) --> root, TLD, authoritative servers
+                 ^
+tailnet device --+  (port 53 on tailscale0, redirected)
                  |
                  +-- on a blocklist ------------> 0.0.0.0 (blocked)
                  +-- a declared local name -----> its address
@@ -23,9 +25,11 @@ LAN device --> Blocky (lan0:53) --> Unbound (127.0.0.1:5335) --> root, TLD, auth
 ```
 
 TLD (top-level domain) servers are the ones for `.com`, `.org` and so on.
-Blocky asks the router for each client's name, so the query log shows
-device names; a device the router has no reverse name
-for shows its address, which is expected.
+Blocky looks up each client's name through a small dnsmasq on the nuc, which
+asks the router for LAN devices and Tailscale's own resolver for tailnet
+ones, so the query log shows device names. A device with no reverse name shows its address,
+which is expected. Blocky keeps the result for an hour, a failed lookup's
+too, so a device can show as an address for that long after a hiccup.
 
 The nuc's own lookups do not use any of this. Its resolver is the router
 (`hosts/nuc/network.nix`), so its boot, comin, the alert relay and the
@@ -38,13 +42,15 @@ storage) is changed by hand to do the same, below.
 |---|---|---|
 | Blocky | 192.168.1.131, UDP (User Datagram Protocol) and TCP (Transmission Control Protocol) 53, on `lan0` only; HTTP (Hypertext Transfer Protocol) for its API (application programming interface) and metrics on 127.0.0.1:4000 | Blocks, answers local names, forwards |
 | Unbound | 127.0.0.1:5335 | Recursion with DNSSEC (DNS Security Extensions) validation |
+| dnsmasq | 127.0.0.1:5336 | Device names for the query log, for Blocky alone (`modules/dns/client-names.nix`) |
 | Unbound's exporter | 127.0.0.1 | Cache, recursion time and DNSSEC failures for Prometheus |
 | PostgreSQL | its socket in `/run/postgresql` only, no network address | Blocky's query log |
 
 The nuc's address is the router's DHCP (Dynamic Host Configuration Protocol)
 reservation (`docs/runbooks/network.md`). It is what the router hands out as
-the DNS server, so it must not change. The firewall opens port 53 on `lan0`
-alone, never on `tailscale0`.
+the DNS server, so it must not change. The firewall opens port 53 on `lan0`,
+and on `tailscale0` for the devices the tailnet's access policy lets through
+([below](#devices-away-from-home)).
 
 Blocky and Unbound failures post to the alerts channel like other watched
 units ([notifications runbook](notifications.md)). Blocky keeps retrying to
@@ -271,6 +277,28 @@ internet link still down, within about 5 minutes of it coming back (the list
 downloads retry for that long). `DnsServerNotBlocking` and `DnsBlocklistEmpty`
 wait 15 minutes for that reason.
 
+## Devices away from home
+
+A device with Tailscale on uses Blocky wherever it is (#225): Alex's own, and
+the household user's, whose tailnet has the nuc shared into it. Friends the
+nuc is shared with for games, and the tenant, don't.
+
+- **How it gets there.** Port 53 arriving on `tailscale0` is redirected to
+  Blocky's LAN address (`modules/dns/tailnet.nix`; `sudo nft list table ip
+  tailnet-dns`), so the nuc's tailnet address is nowhere in this repository.
+  Blocky sees the device's own tailnet address.
+- **Who may use it** is the access policy's decision, and which server the
+  devices ask is each tailnet's DNS page. Both are set by hand
+  ([tailscale.md](tailscale.md#dns-for-devices-away-from-home)).
+- **Nobody reads names back.** The query log names tailnet devices, but a
+  device asking for the name of a tailnet address gets "no such name" from
+  Blocky, and would from Unbound behind it: only the dnsmasq above knows the
+  names, and no device's question reaches it.
+- **There is no second server**, on purpose
+  ([ADR 0012](../adr/0012-lan-dns-blocky-unbound.md)). While the nuc is down
+  or rebooting, a device with Tailscale on resolves nothing: **turn Tailscale
+  off on it** until the nuc is back. That goes for a device at home too.
+
 ## What the design accepts
 
 - **The secondary is a blind spot.** Devices that send part of their
@@ -402,8 +430,8 @@ failures panel counts the rejections.
 
 Blocky answers NXDOMAIN for the special-use names (RFC, Request for
 Comments, 6761 and its kin) before the question reaches Unbound: `.test` and
-`.local` among them, and the reverse zones of private addresses other than
-192.168.1.0/24 (those go to the router first). A made-up `.test` name for a
+`.local` among them, and the reverse zones of private and tailnet addresses
+other than 192.168.1.0/24 (those go to the router first). A made-up `.test` name for a
 service on the LAN will not resolve through the nuc, whatever a record
 says. Use a name under `home.arpa`, which Blocky is expected to send to the
 router before the special-use check (the VM test turns the special-use
@@ -478,13 +506,17 @@ They go through #27's Alertmanager and relay to the alerts channel, 🔴 when
 they fire and ✅ when they clear ([observability runbook](observability.md#alerts)).
 Thresholds and durations are in `modules/observability/rules.nix`, tunable
 as `homeserver.alerting.thresholds`. The two servers are probed from the nuc
-by the blackbox exporter, with the label `server` set to `nuc` or `nas`.
+by the blackbox exporter, with the label `server` set to `nuc` or `nas`. The
+nuc is probed a second time at its tailnet address, as `nuc-tailnet`, which
+goes through a redirect like the one tailnet devices use. That probe starts
+on the nuc, so it does not test the access policy or `tailscale0` itself.
 
 | Alert | Fires when | For | What to do |
 |---|---|---|---|
-| `DnsServerDown` | A lookup of `example.com` against `server` fails. A dead NAS matters though nothing visibly breaks: it is noticed on the day the nuc reboots | 2 m | `nuc`: `systemctl status blocky unbound`, `journalctl -u blocky -b`; if it cannot be fixed quickly, [undo it](#undoing-it). `nas`: check the Pi-hole on the NAS |
+| `DnsServerDown` | A lookup of `example.com` against `server` fails. A dead NAS matters though nothing visibly breaks: it is noticed on the day the nuc reboots | 2 m | `nuc`: `systemctl status blocky unbound`, `journalctl -u blocky -b`; if it cannot be fixed quickly, [undo it](#undoing-it). `nas`: check the Pi-hole on the NAS. `nuc-tailnet` alone: `sudo nft list table ip tailnet-dns`; `systemctl restart nftables` loads the table again |
 | `DnsServerNotBlocking` | A name on the lists (`doubleclick.net`, `homeserver.alerting.blockedProbeName`) comes back with a real address, not `0.0.0.0` | 15 m | The lists failed to download or load: `journalctl -u blocky -b`, the dashboard's list sizes. The wait covers the seconds after a boot. If the NAS fired it, check its Pi-hole's lists |
 | `DnsNasProbeMissing` | Prometheus has no probe result for the NAS at all, so `DnsServerDown` for it would stay silent. Rendered only when the NAS is probed | 15 m | The `file_sd` file made from the `nas-address` secret is missing, empty or unreadable by `prometheus`: `ls -l` the path in `homeserver.alerting.dnsServers.secondaryTargetsFile`, and check `nas-address` in `secrets/dns.yaml` |
+| `DnsTailnetProbeMissing` | Prometheus has no probe result for the nuc's tailnet address at all, so `DnsServerDown` for it would stay silent | 15 m | Tailscale has no address (`tailscale status`; `TailnetDisconnected` posts too), or the job that writes it fails: `systemctl status dns-tailnet-targets`, `cat /run/dns-tailnet/targets.json` |
 | `DnsBlocklistEmpty` | A blocklist group (`ads` or `threats`) has 0 names loaded, or no series at all while Blocky is scraped. The blocking probe asks for an `ads` name only, so this is the only alert for an empty `threats` group, whose threat alerts would stay silent | 15 m | The dashboard's "List sizes by group" shows which. `journalctl -u blocky -b` names the list that failed to download or parsed to nothing; check the list's URL in `modules/dns/lists.nix` by `curl`. Blocky retries downloads for about five minutes at start and every 4 hours after; `systemctl restart blocky` retries now |
 | `DnsThreatBlocked` | A device looked up a name on a `threats` list in the last 5 minutes. Named by device and registrable domain, at most 5 domains a device, the rest as `(other)` | 0 s | It was blocked, but find the device: the dashboard's Device drop-down shows what else it asked. A phished link or an infected device. A false positive is allowed in `homeserver.dns.allow` |
 | `DnsNxdomainBurst` | A device gets more than 10 "no such name" answers a minute, over 10 minutes, and more than 5 times its own 7-day baseline. Malware generating domain names to find its controller does this, and so do broken devices | 5 m | Look at the device's lookups on the dashboard. A device with a misconfigured name (a stale server address) is the common cause |
@@ -530,8 +562,9 @@ stand-ins for the router and a LAN client, with local lists and an upstream
 the test controls (the VM has no internet). Each check has a negative
 control. It covers: blocking and allowing, local and private names (and that
 the private ones are not in the Nix store), the `use-application-dns.net`
-answer, port 53 on `lan0` and not on a tailnet-like interface, loopback-only
+answer, port 53 on `lan0`, loopback-only
 ports, the nuc's resolver not being Blocky, queries landing in PostgreSQL
 with the read-only roles unable to write, the cap and the reattach timer,
 the probes, every alert firing and resolving, and the dashboard's queries.
-Recursion and DNSSEC are the checks on the nuc above.
+Recursion and DNSSEC are the checks on the nuc above. The tailnet's half is
+in the `tailscale` test ([tailscale.md](tailscale.md#tested-in-a-vm)).

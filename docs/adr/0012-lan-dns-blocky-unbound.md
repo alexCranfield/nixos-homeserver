@@ -100,7 +100,8 @@ only about its own names.
   start it logs to the console instead and a timer restarts it onto the
   database within about five minutes. DNS availability beats the log.
 - Port 53 is open on `lan0` only, never on the tailnet. DNS for devices away
-  from home, which would reverse that, is a separate decision.
+  from home, which would reverse that, is a separate decision. (Made on
+  2026-12-27: see the amendment below.)
 - Note, 2026-11-02: ADR 0013 also opens port 53 on the tenant microVMs' tap
   interfaces, for a second Blocky of theirs on 10.88.0.1 that has the same
   lists and query log but none of the LAN's names. The VMs can't reach the
@@ -112,3 +113,24 @@ only about its own names.
   outbound DNS on ports 53 and 853 force them through the nuc; DNS over
   HTTPS (Hypertext Transfer Protocol Secure) cannot be blocked that way and
   is accepted.
+
+## Amendment, 2026-12-27: devices on the tailnet (#225)
+
+Blocky also answers devices on the tailnet (the private Tailscale network)
+that the access policy allows port 53: Alex's, and the household user's
+through the nuc's share. Their lookups are blocked and logged like the LAN's,
+wherever they are. Friends with a game share and the tenant are not included.
+The design is `docs/superpowers/specs/2026-12-27-tailnet-dns-design.md`.
+
+- **The firewall no longer keeps the tailnet off port 53; the policy does.**
+  The policy lives in Tailscale's console, so a wrong edit there could open
+  DNS to a share recipient. They would get filtered lookups, which land in
+  the query log, and no device names.
+- **No second resolver.** Tailscale is not given a fallback server. It sends
+  each lookup to every global nameserver it has at about the same time and
+  takes the first answer (`net/dns/resolver/forwarder.go`,
+  `resolversWithDelays` and `forwardWithDestChan`, read on `main` at
+  b3c6c81757), so an unfiltered second server would let ads through all the
+  time, not only while the nuc is down. The cost: while the nuc is down, a
+  device with Tailscale on resolves nothing until Tailscale is turned off.
+  Alex accepted this until the NAS runs NixOS and can run a matching Blocky.
