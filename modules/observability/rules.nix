@@ -14,7 +14,7 @@
 #   gapGrace  The default grace for scrape gaps, "2m": how long a firing
 #             alert stays firing after its series stops matching (see
 #             `rule` below). `homeserver.alerting.gapGrace` defaults to this.
-#   mkRules   `{ lib, thresholds, gapGrace, watchedUnits, nasProbed, dnsServed, tenants, release }: { groups = [ ... ]; }`.
+#   mkRules   `{ lib, thresholds, gapGrace, watchedUnits, nasProbed, dnsServed, tailnetDnsProbed, tenants, release }: { groups = [ ... ]; }`.
 #             `thresholds` is merged over `defaults`, so a caller may give only
 #             the alerts it changes. `gapGrace` is a Prometheus duration and
 #             defaults to the one above. `watchedUnits` lists unit names
@@ -26,7 +26,9 @@
 #             when this host runs the LAN's DNS server
 #             (`homeserver.dns.listenAddresses` is not empty): only then are
 #             the alerts that read Blocky's metrics and the query-log watch
-#             included.
+#             included. `tailnetDnsProbed` is true when it serves the tailnet
+#             too (`homeserver.dns.tailnet.enable`): only then is
+#             `DnsTailnetProbeMissing` included.
 #             `tenants` is `{ vms; runners; }`, lists of tenant VM names
 #             (`homeserver.alerting.tenants`): the `homeserver-tenants`
 #             group's alerts are included for those VMs only.
@@ -55,6 +57,8 @@ let
     DnsServerDown.for = "2m";
     # Long enough for a deploy or a Prometheus restart to reload the file.
     DnsNasProbeMissing.for = "15m";
+    # The same, and a boot's wait for Tailscale.
+    DnsTailnetProbeMissing.for = "15m";
     # Longer than a list load: at boot Blocky resolves before its lists have
     # loaded (it fails open), and that must not alert.
     DnsServerNotBlocking.for = "15m";
@@ -151,6 +155,7 @@ let
       gapGrace ? defaultGapGrace,
       watchedUnits,
       nasProbed ? false,
+      tailnetDnsProbed ? false,
       dnsServed ? false,
       tenants ? { },
       release ? null,
@@ -299,6 +304,13 @@ let
               expr = ''absent(probe_success{job="dns_resolve",server="nas"})'';
               summary = "The NAS's DNS server is not being probed (for ${t.DnsNasProbeMissing.for})";
               description = "Prometheus has no probe result for the NAS's DNS server, so its alerts are blind. The file_sd file that names it (rendered by sops-nix) may be missing, empty or unreadable by prometheus.";
+            })
+          ]
+          ++ lib.optionals tailnetDnsProbed [
+            (event "DnsTailnetProbeMissing" {
+              expr = ''absent(probe_success{job="dns_resolve",server="nuc-tailnet"})'';
+              summary = "Blocky is not being probed over the tailnet (for ${t.DnsTailnetProbeMissing.for})";
+              description = "Prometheus has no probe result for Blocky on the nuc's tailnet address, so a broken tailnet DNS path would go unnoticed. dns-tailnet-targets.service may have found no tailnet address (tailscaled down or logged out), or its file may be unreadable by prometheus.";
             })
           ]
           ++ [

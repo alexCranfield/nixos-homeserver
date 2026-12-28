@@ -136,13 +136,22 @@ with subtest("home.arpa and reverse lookups go to the router"):
     print(f"{NUC_IP} -> {ptr}")
     assert ptr == "nuc.home.arpa.", ptr
 
+with subtest("tailnet addresses have no names, even past Blocky's special-use names"):
+    # Those are off in this test, so this is Unbound's answer: it must know
+    # nothing of the tailnet's names (modules/dns/client-names.nix).
+    out = client.succeed(f"dig +time=2 +tries=1 @{NUC_IP} PTR 2.0.64.100.in-addr.arpa")
+    print(out)
+    assert "status: NXDOMAIN" in out, out
+
 with subtest("port 53 is open on the LAN, nothing else is"):
     client.succeed(f"dig +tcp +time=2 +tries=1 @{NUC_IP} example.test")
     # Controls: Blocky's HTTP port and Unbound listen, on the nuc's loopback.
     nuc.wait_for_open_port(4000, "127.0.0.1")
     nuc.wait_for_open_port(5335, "127.0.0.1")
+    # The device names' resolver (modules/dns/client-names.nix).
+    nuc.wait_for_open_port(5336, "127.0.0.1")
     # 5432: PostgreSQL, for the query log.
-    for port in (4000, 5335, 5432):
+    for port in (4000, 5335, 5336, 5432):
         client.fail(f"nc -z -w 2 {NUC_IP} {port}")
 
 with subtest("the nuc's own resolver is not Blocky"):
@@ -229,6 +238,16 @@ with subtest("record what Blocky writes for blocks and NXDOMAIN"):
         "group by 1, 2, 3 order by 4 desc"
     ))
     print(psql("select client_ip, client_name, question_name from log_entries where question_name like 'threat.test%'"))
+
+with subtest("the query log names LAN devices from the router"):
+    # The nuc itself, whose DNS probes ask Blocky from its LAN address; the
+    # router calls it nuc.home.arpa. Blocky asks dnsmasq, which asks the router.
+    nuc.wait_until_succeeds(
+        "sudo -u postgres psql -At blocky -c "
+        f"\"select distinct client_name from log_entries where client_ip = '{NUC_IP}'\""
+        " | grep -qx nuc.home.arpa",
+        timeout=120,
+    )
 
 with subtest("a threat-list lookup becomes a metric naming the client and domain"):
     dig("threat.test")

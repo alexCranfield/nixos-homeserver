@@ -186,6 +186,8 @@ stacks/hello/                      the example stack: compose.yml, and default.n
 stacks/minecraft/                  Minecraft with the All the Mods 9 modpack, over Tailscale sharing (ticket 4.1)
 modules/dns/default.nix            Blocky, the LAN's DNS server: lists, local names, the firewall rule for port 53
 modules/dns/lists.nix              the blocklists, in the groups ads and threats
+modules/dns/client-names.nix       the device names in the query log, from the router and Tailscale
+modules/dns/tailnet.nix            Blocky for devices on the tailnet: the redirect of port 53 and the probe's target
 modules/dns/unbound.nix            Unbound, the recursive resolver behind Blocky, and its exporter
 modules/dns/querylog.nix           the PostgreSQL query log: read-only roles, the reattach timer, the size cap
 modules/dns/watch.nix              the timer that turns the query log into alert metrics (watch.sql holds the queries)
@@ -213,7 +215,7 @@ tests/disk-tpm.nix                 VM test: the real layout boots, then unlocks 
 tests/disk-tpm.py                  its test script, in Python; disk-tpm.nix passes in the values only Nix knows
 tests/network.nix                  VM test: reserved address on lan0, nuc.home.arpa, a LAN scan finds nothing open
 tests/network.py                   its test script
-tests/tailscale.nix                VM test: ops logs in over the tailnet from another network, which sees only SSH
+tests/tailscale.nix                VM test: ops logs in over the tailnet from another network, which sees only SSH, Grafana and DNS
 tests/tailscale.py                 its test script
 tests/headscale.nix                the stand-in for Tailscale's servers, shared by the tailscale and game-access tests
 tests/game-access.nix              VM test: a friend reaches a game port over the tailnet and nothing else, the LAN does not; controls without the rule and on lan0

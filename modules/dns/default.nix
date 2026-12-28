@@ -36,7 +36,9 @@ let
 in
 {
   imports = [
+    ./client-names.nix
     ./querylog.nix
+    ./tailnet.nix
     ./unbound.nix
     ./watch.nix
   ];
@@ -147,8 +149,9 @@ in
           "home.arpa" = router;
           "1.168.192.in-addr.arpa" = router;
         };
-        # Device names for the query log, from the router's reverse names.
-        clientLookup.upstream = router;
+        # Device names for the query log, the router's and Tailscale's
+        # (./client-names.nix).
+        clientLookup.upstream = "127.0.0.1:${toString cfg.clientNamesPort}";
         customDNS.mapping = lib.mapAttrs (_: lib.concatStringsSep ",") cfg.records;
         hostsFile = lib.mkIf (cfg.privateHostsFile != null) {
           sources = [ privateHostsCredential ];
@@ -210,8 +213,10 @@ in
       unitConfig.StartLimitIntervalSec = 0;
     };
 
-    # Port 53 on the LAN port only, never on the tailnet. On lan0 rather than
-    # on an address, so IPv6 needs no new rule when it is turned on.
+    # Port 53 on the LAN port. On lan0 rather than on an address, so IPv6
+    # needs no new rule when it is turned on. The tailnet reaches Blocky
+    # through a redirect, limited by the tailnet's access policy
+    # (./tailnet.nix, #225).
     networking.firewall.interfaces.lan0 = {
       allowedUDPPorts = [ 53 ];
       allowedTCPPorts = [ 53 ];

@@ -2,7 +2,8 @@
 # servers, probed from the nuc. The label `server` names the one, so the
 # summary never needs an address. 15 s is one scrape interval.
 #
-# DnsNasProbeMissing (for 15m) fires when the NAS has no probe series at all.
+# DnsNasProbeMissing (for 15m) fires when the NAS has no probe series at all,
+# and DnsTailnetProbeMissing (for 15m) when Blocky over the tailnet has none.
 #
 # DnsBlocklistEmpty (for 15m): a blocklist group with no names loaded.
 #
@@ -79,6 +80,40 @@ tests:
     alert_rule_test:
       - eval_time: 20m
         alertname: DnsNasProbeMissing
+        exp_alerts: []
+
+  # DnsTailnetProbeMissing (for 15m): Blocky over the tailnet has no probe
+  # series at all (#225: the unit writing its target found no tailnet
+  # address), while the LAN probe is there. Fires at its `for`, not 15 s
+  # before, labelled by the absent matchers.
+  - interval: 15s
+    input_series:
+      - series: 'probe_success{job="dns_resolve",server="nuc",instance="target"}'
+        values: "1x80"
+    alert_rule_test:
+      - eval_time: 885s
+        alertname: DnsTailnetProbeMissing
+        exp_alerts: []
+      - eval_time: 900s
+        alertname: DnsTailnetProbeMissing
+        exp_alerts:
+          - exp_labels:
+              severity: event
+              job: dns_resolve
+              server: nuc-tailnet
+            exp_annotations:
+              summary: "Blocky is not being probed over the tailnet (for 15m)"
+              description: "Prometheus has no probe result for Blocky on the nuc's tailnet address, so a broken tailnet DNS path would go unnoticed. dns-tailnet-targets.service may have found no tailnet address (tailscaled down or logged out), or its file may be unreadable by prometheus."
+
+  # Quiet control: the tailnet probe is present, failing or not (a failing
+  # one is DnsServerDown's business).
+  - interval: 15s
+    input_series:
+      - series: 'probe_success{job="dns_resolve",server="nuc-tailnet",instance="target"}'
+        values: "1x40 0x40"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: DnsTailnetProbeMissing
         exp_alerts: []
 
   # DnsServerNotBlocking fires at its `for`, not 15 s before.
