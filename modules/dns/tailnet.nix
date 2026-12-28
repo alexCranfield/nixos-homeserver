@@ -13,7 +13,12 @@
 # the firewall, decides which devices get that far: Alex's devices and the
 # household user's, not the friends the nuc is shared with for games
 # (ADR 0011).
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   dnsCfg = config.homeserver.dns;
   cfg = dnsCfg.tailnet;
@@ -22,8 +27,20 @@ let
   # local` keeps the rules off anything the nuc would route, and off
   # Tailscale's resolver, 100.100.100.100, which is not a local address.
   toBlocky = "fib daddr type local meta l4proto { udp, tcp } th dport 53 dnat ip to ${blocky}";
+  targetsDir = "/run/dns-tailnet";
 in
 {
+  options.homeserver.dns.tailnet.targetsFile = lib.mkOption {
+    type = lib.types.str;
+    default = "${targetsDir}/targets.json";
+    readOnly = true;
+    description = ''
+      The Prometheus `file_sd` file naming the nuc's tailnet address, with the
+      label `server="nuc-tailnet"`, for the DNS probes
+      (modules/observability/probes.nix).
+    '';
+  };
+
   options.homeserver.dns.tailnet.enable = lib.mkEnableOption ''
     Blocky for the tailnet: port 53 arriving on tailscale0 goes to Blocky's
     LAN address (the first of `homeserver.dns.listenAddresses`). Does
@@ -53,6 +70,43 @@ in
     networking.firewall.interfaces.tailscale0 = {
       allowedUDPPorts = [ 53 ];
       allowedTCPPorts = [ 53 ];
+    };
+
+    # The probe's target, known only once Tailscale is up and kept out of this
+    # repository, so a timer writes it for Prometheus to read at run time.
+    homeserver.notify.units = [ "dns-tailnet-targets" ];
+
+    # Made at boot, before Prometheus starts watching it.
+    systemd.tmpfiles.rules = [ "d ${targetsDir} 0755 root root -" ];
+
+    systemd.services.dns-tailnet-targets = {
+      description = "Write the nuc's tailnet address for the DNS probes";
+      serviceConfig.Type = "oneshot";
+      path = [
+        config.services.tailscale.package
+        pkgs.coreutils
+        pkgs.jq
+      ];
+      # No address (Tailscale down or logged out) is a result, an empty list,
+      # not an error of this unit: DnsTailnetProbeMissing reports it.
+      script = ''
+        address=$(timeout 20 tailscale ip -4 2>/dev/null) || address=
+        # Written beside the target and renamed, so never read half-written.
+        tmp=$(mktemp ${targetsDir}/.targets.XXXXXX)
+        jq -n --arg address "$address" \
+          'if $address == "" then [] else [{targets: [$address], labels: {server: "nuc-tailnet"}}] end' \
+          > "$tmp"
+        chmod 0644 "$tmp"
+        mv "$tmp" ${cfg.targetsFile}
+      '';
+    };
+
+    systemd.timers.dns-tailnet-targets = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnBootSec = "20s";
+        OnUnitActiveSec = "1min";
+      };
     };
   };
 }

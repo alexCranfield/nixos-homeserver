@@ -63,6 +63,15 @@ def join_report():
     )[1].strip() or "no tailscaled log"
 
 
+TAILNET_TARGETS = "/run/dns-tailnet/targets.json"
+
+with subtest("the tailnet probe has no target before the nuc joins"):
+    # The unit writing the probe's target runs on a timer from boot; until
+    # tailscaled has an address, the file lists no target and the probe has
+    # nothing to ask (#225).
+    nuc.wait_until_succeeds(f"test -f {TAILNET_TARGETS}", timeout=180)
+    assert json.loads(nuc.succeed(f"cat {TAILNET_TARGETS}")) == [], nuc.succeed(f"cat {TAILNET_TARGETS}")
+
 with subtest("the nuc joins the tailnet from its auth key file"):
     nuc.wait_for_unit("tailscaled.service")
     # Join once the nuc has finished booting. On CI a join during the boot
@@ -451,9 +460,6 @@ with subtest("dns-watch labels tailnet clients by name"):
     )
 
 
-TAILNET_TARGETS = "/run/dns-tailnet/targets.json"
-
-
 def prom_value(query):
     out = nuc.succeed(
         f"curl -sfG --data-urlencode 'query={query}' http://127.0.0.1:9090/api/v1/query"
@@ -472,6 +478,8 @@ def wait_prom(query, want, timeout=600):
 
 
 with subtest("the tailnet path is probed"):
+    # The timer runs every minute.
+    nuc.wait_until_succeeds(f"grep -q nuc-tailnet {TAILNET_TARGETS}", timeout=120)
     targets = json.loads(nuc.succeed(f"cat {TAILNET_TARGETS}"))
     assert targets == [{"targets": [NUC_TS_IP], "labels": {"server": "nuc-tailnet"}}], targets
     wait_prom('probe_success{job="dns_resolve",server="nuc-tailnet"}', "1")

@@ -21,6 +21,9 @@
 #    NAS's address is private, so it is not in this repository: it comes from
 #    a file on the host that Prometheus reads at runtime (`file_sd`, file-based
 #    service discovery). With no such file the NAS jobs have no targets.
+#    The nuc is probed a second time at its tailnet address, as
+#    `nuc-tailnet`, through the redirect in modules/dns/tailnet.nix, whose
+#    timer writes that target's file the same way.
 #  - The Minecraft server's player count, whether it answers and how fast. A
 #    timer runs `mc-monitor status` (from itzg, who makes the server's image)
 #    against the port the container publishes on the host, and writes
@@ -92,7 +95,11 @@ let
     };
   };
 
-  # The nuc is a static target; the NAS comes from the runtime file.
+  # The nuc is a static target; the NAS and the nuc's tailnet address come
+  # from runtime files.
+  runtimeTargets =
+    lib.optional (cfg.dnsServers.secondaryTargetsFile != null) cfg.dnsServers.secondaryTargetsFile
+    ++ lib.optional (dnsCfg.listenAddresses != [ ] && dnsCfg.tailnet.enable) dnsCfg.tailnet.targetsFile;
   dnsTargets =
     job: module:
     probeWith job module (
@@ -104,8 +111,8 @@ let
           }
         ];
       }
-      // lib.optionalAttrs (cfg.dnsServers.secondaryTargetsFile != null) {
-        file_sd_configs = [ { files = [ cfg.dnsServers.secondaryTargetsFile ]; } ];
+      // lib.optionalAttrs (runtimeTargets != [ ]) {
+        file_sd_configs = [ { files = runtimeTargets; } ];
       }
     );
 

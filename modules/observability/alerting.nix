@@ -43,6 +43,8 @@ let
         watchedUnits = notify.units;
         nasProbed = cfg.dnsServers.secondaryTargetsFile != null;
         dnsServed = config.homeserver.dns.listenAddresses != [ ];
+        tailnetDnsProbed =
+          config.homeserver.dns.listenAddresses != [ ] && config.homeserver.dns.tailnet.enable;
         inherit (cfg) tenants;
         release = {
           name = config.system.nixos.release;
