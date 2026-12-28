@@ -242,8 +242,9 @@ normal busy spells. The values below are the deployed defaults, from the
 | `TailnetDisconnected` | event | Tailscale is not running and logged in (skipped while `tailscaled` is failed) | none | 2 m |
 | `GatewayUnreachable` | event | The LAN gateway does not answer ping | none | 2 m |
 | `DnsFailing` | event | A DNS lookup through the nuc's resolver fails | none | 2 m |
-| `DnsServerDown` | event | A DNS lookup against the nuc's Blocky or the Pi-hole on the NAS (network-attached storage) fails (`server` label) | none | 2 m |
+| `DnsServerDown` | event | A DNS lookup against the nuc's Blocky or the Pi-hole on the NAS (network-attached storage) fails (`server` label; `nuc-tailnet` is the nuc's tailnet address) | none | 2 m |
 | `DnsNasProbeMissing` | event | The NAS's DNS server has no probe result at all (rendered only when it is probed) | none | 15 m |
+| `DnsTailnetProbeMissing` | event | The nuc's DNS server has no probe result at its tailnet address (rendered only when it serves the tailnet) | none | 15 m |
 | `DnsServerNotBlocking` | event | A name on the blocklists comes back with a real address from `server` | none | 15 m |
 | `DnsBlocklistEmpty` | event | A DNS blocklist group (`ads` or `threats`) has no names loaded, or is missing from Blocky's metrics ([dns.md](dns.md#the-alerts)) | none | 15 m |
 | `DnsThreatBlocked` | event | A device looked up a name on a threat list (blocked) in the last 5 minutes | none | 0 s |

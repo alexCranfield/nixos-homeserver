@@ -14,8 +14,11 @@ ticket 4.0, #135): see "Sharing the nuc with a friend" below, and
   not used, so a login still needs the ops key, even from a device already on
   the tailnet.
 - **Port 22 is open on `tailscale0`.** Every other port is closed to the
-  tailnet by the firewall, as to the LAN (local area network), with two
-  exceptions: the peer API below, and game ports.
+  tailnet by the firewall, as to the LAN (local area network), with three
+  exceptions: the peer API below, game ports, and DNS.
+- **Port 53 is open on `tailscale0`** and redirected to Blocky, the LAN's
+  DNS (Domain Name System) server (#225). The access policy decides who gets
+  that far: see "DNS for devices away from home" below.
 - **Game ports are admitted from `tailscale0` only.** A game stack declares
   each port with `interface = "tailscale0"`, and the `stack-ports` table
   admits it from there and drops it from the LAN ([stacks.md](stacks.md)).
@@ -37,7 +40,7 @@ ticket 4.0, #135): see "Sharing the nuc with a friend" below, and
   gets only what its permissions allow. The VM (virtual machine) test shows a
   request getting past the policy to that check, and being refused. Serve and
   Tailscale SSH get no such exception, so the policy does limit them.
-- **The nuc keeps its own DNS (Domain Name System).** It runs
+- **The nuc keeps its own DNS.** It runs
   `tailscale up --accept-dns=false`, so its name lookups go to the router and
   do not depend on Tailscale. Other devices still find it by name.
 - **Taildrop is turned off** (`disableTaildrop`, Alex's choice). On the
@@ -75,8 +78,10 @@ Once, before #14. Menu names are from the admin console at
    "grants": [
      // Your own devices reach each other as before.
      {"src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"]},
-     // They reach the nuc on SSH, Grafana and the game ports.
-     {"src": ["autogroup:member"], "dst": ["tag:server"], "ip": ["tcp:22", "tcp:3000", "tcp:25565"]},
+     // They reach the nuc on SSH, DNS, Grafana and the game ports.
+     {"src": ["autogroup:member"], "dst": ["tag:server"], "ip": ["tcp:22", "udp:53", "tcp:53", "tcp:3000", "tcp:25565"]},
+     // The household user, through their share of the nuc: DNS.
+     {"src": ["<household user's email>"], "dst": ["tag:server"], "ip": ["udp:53", "tcp:53"]},
      // Everyone the nuc is shared with: the game ports and nothing else.
      {"src": ["autogroup:shared"], "dst": ["tag:server"], "ip": ["tcp:25565"]},
      // Everyone tenant-dev is shared with (the tenant): its SSH and nothing else.
@@ -86,6 +91,11 @@ Once, before #14. Menu names are from the admin console at
 
    The `tag:tenant-dev` lines arrived with ticket 6.10 (#200); see "The
    tenant's dev VM" below.
+
+   The two port 53 entries arrived with #225; see "DNS for devices away from
+   home" below. Port 53 never goes in the `autogroup:shared` rule, which
+   covers every friend: it would let them read the LAN's device names. The email goes in the console only, never in this
+   repository.
 
    The two game rules arrived with ticket 4.0 (#135). `tcp:25565` is
    Minecraft (#28). Each game server adds its own ports to both rules, for
@@ -167,6 +177,53 @@ is sent an invite to the tailnet instead, from the Users page, becomes a user
 with access to everything the policy gives `autogroup:member`, SSH included:
 use Share, never Invite users.
 
+## DNS for devices away from home
+
+Devices with Tailscale on use the nuc's Blocky as their DNS server (#225,
+[dns.md](dns.md#devices-away-from-home)). Everything here is done by hand in
+the admin consoles, after the change is deployed: until the policy allows
+port 53, nothing reaches it.
+
+1. **Your policy.** Add the port 53 entries shown above: to your devices'
+   rule, and a rule of its own for the household user's login email.
+   Tailscale's sharing page says a rule for a shared machine can name the
+   recipient by email (checked 2026-12-27). If you keep a `"tests"` section,
+   add a check that a friend with only a game share is refused, for example
+   `{"src": "<a friend's email>", "deny": ["tag:server:53"]}`; the console
+   says on saving if it does not accept that.
+2. **Try it before switching any device's DNS.** From one of your devices,
+   then from one of the household user's, using the nuc's address as **that
+   device's own** Tailscale app shows it (a share can get another one). It
+   needs `dig`, so use a laptop, or on a phone an app that can send a lookup
+   to a server you name:
+
+   ```bash
+   dig +short @<the nuc's 100.x address> example.com        # a real address
+   dig +short @<the nuc's 100.x address> doubleclick.net    # 0.0.0.0
+   ```
+
+   If the household user's device gets no answer, stop here: their tailnet
+   can't use a shared machine this way, and the fallback is a new decision
+   (the design's option B).
+3. **Your tailnet's DNS page.** Add a global nameserver, custom, with the
+   nuc's 100.x address, and turn on "Override local DNS" (menu names may
+   move). **Add no second nameserver**, not even as a backup: Tailscale asks
+   them all at once and takes the first answer, so ads would get through
+   ([ADR 0012](../adr/0012-lan-dns-blocky-unbound.md)).
+4. **The household user's DNS page**, together with them, in their own
+   console: the same, with the address **their** console shows for the nuc.
+   Tell them that their lookups on these devices land in the query log, and
+   that if nothing loads, turning Tailscale off brings the internet back.
+5. **Check** on mobile data, Wi-Fi off: a site opens, an ad domain does not,
+   and the device appears in the DNS dashboard. Yours should appear by name.
+   Note what the household user's appear as: a shared-in device may get a
+   generic name or only an address
+   ([dns.md](dns.md#devices-away-from-home)).
+
+To undo it, remove the nameserver from both DNS pages first, and only then
+port 53 from the policy; the other way round leaves the devices asking a
+server that no longer answers.
+
 ## The tenant's dev VM
 
 `tenant-dev` (ADR 0013, ticket 6.10, #200) is a tailnet device of its own,
@@ -231,8 +288,10 @@ These are #12's acceptance criteria, which need the real nuc on the tailnet:
    nmap -Pn -p- -T4 nuc.home.arpa    # expect every port filtered
    ```
 
-3. The access policy. A scan over the tailnet should find 22 and the peer
-   API's port only (`ss -ltnp` on the nuc names it). And the phone's tailnet
+3. The access policy. A scan over the tailnet from one of your devices
+   should find the ports its rule grants and that something answers (22, 53,
+   3000, 25565) and the peer API's port (`ss -ltnp` on the nuc names it),
+   and nothing else. And the phone's tailnet
    address should answer the workstation (the control) but not the nuc:
 
    ```bash
@@ -277,7 +336,7 @@ control server, on both. It checks that:
   tailnet by the nuc's MagicDNS name, and the nuc sees the login arrive on its
   tailnet address;
 - a full TCP (Transmission Control Protocol) scan over the tailnet finds
-  exactly 22 and `tailscaled`'s peer API port, while a test service listens
+  exactly 22, 53, Grafana's 3000 and `tailscaled`'s peer API port, while a test service listens
   on 8080; as a negative control, opening 8080 on `tailscale0` makes the scan
   report it;
 - with the nuc tagged `tag:server` and the policy above (in Headscale's
@@ -286,7 +345,12 @@ control server, on both. It checks that:
   as it did before the policy), and the nuc can no longer ping the client,
   as it could before the policy;
 - Tailscale SSH is off;
-- 22 is open on `tailscale0` only, and filtered from the LAN.
+- 22 is open on `tailscale0` only, and filtered from the LAN;
+- DNS over the tailnet (#225): a policy without port 53 closes it, and one
+  with it gets Blocky's answers, blocked names included; the query log and
+  the threat metrics name the client, which can't read tailnet names back;
+  and the probe of that path passes, then fails once its redirect is
+  removed.
 
 The real tailnet, Tailscale's own policy engine and the tag's key expiry are
 not covered: they live in Tailscale's service, and are checked at #14.

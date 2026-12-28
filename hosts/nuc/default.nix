@@ -31,6 +31,9 @@
   # nuc (hosts/nuc/network.nix): the address the router's DHCP hands out as
   # the DNS server once Alex switches it over.
   homeserver.dns.listenAddresses = [ "192.168.1.131" ];
+  # And the tailnet's, for the devices its access policy allows port 53
+  # (modules/dns/tailnet.nix, #225).
+  homeserver.dns.tailnet.enable = true;
 
   nixpkgs.hostPlatform = "x86_64-linux";
 

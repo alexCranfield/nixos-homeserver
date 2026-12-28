@@ -117,7 +117,8 @@ Default deny, on nftables. Nothing is open on any interface except:
 |---|---|---|---|
 | TCP 22 (SSH) | `tailscale0` | admin access over the tailnet; see [tailscale.md](tailscale.md) | |
 | TCP 22 (SSH) | `eth0`, `just vm` only | the 127.0.0.1:2222 forward into the VM (virtual machine) | |
-| TCP and UDP 53 (DNS) | `lan0` | Blocky, the LAN's DNS server; see [dns.md](dns.md). Not on `tailscale0` | |
+| TCP and UDP 53 (DNS) | `lan0` | Blocky, the LAN's DNS server; see [dns.md](dns.md) | |
+| TCP and UDP 53 (DNS) | `tailscale0` | the same Blocky, through a redirect, for the devices the tailnet's access policy allows; see [dns.md](dns.md#devices-away-from-home) | |
 
 NixOS's firewall also lets in, on any interface:
 

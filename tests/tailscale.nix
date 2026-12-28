@@ -72,12 +72,33 @@ pkgs.testers.runNixOSTest {
         address = [ "${lanIp}/24" ];
       };
       # The LAN's DNS server on this address, in place of the real one, so the
-      # test can show port 53 is open on the LAN and closed on the tailnet.
+      # test can show port 53 answers on the LAN and, redirected, on the tailnet.
       homeserver.dns.listenAddresses = lib.mkForce [ lanIp ];
       # The host points this at its sops secret (hosts/nuc/dns.nix), which a
       # test VM cannot decrypt; without the file, Blocky's LoadCredential fails
       # and it never opens port 53. tests/dns.nix covers the private names.
       homeserver.dns.privateHostsFile = lib.mkForce null;
+      # DNS over the tailnet (#225): a declared name to look up, and local
+      # lists in place of the real ones, which the build sandbox can't
+      # download. `doubleclick.net` is the name the blocking probe asks for.
+      homeserver.dns.records = {
+        "tailnet-check.home.arpa" = [ "192.0.2.53" ];
+        # The name the resolving probe asks for, which without the internet
+        # would fail with or without the redirect.
+        "example.com" = [ "192.0.2.30" ];
+      };
+      homeserver.dns.lists = lib.mkForce {
+        ads = [
+          "${pkgs.writeText "tailscale-test-ads.txt" ''
+            ad.test
+            doubleclick.net
+          ''}"
+        ];
+        threats = [ "${pkgs.writeText "tailscale-test-threats.txt" "threat.test\n"}" ];
+      };
+
+      # To ask Tailscale's own resolver for names (tests/tailscale.py).
+      environment.systemPackages = [ pkgs.dig ];
 
       # The host points this at its sops secret (hosts/nuc/tailscale.nix), which
       # a test VM cannot decrypt. The test writes a Headscale key here instead.

@@ -63,6 +63,15 @@ def join_report():
     )[1].strip() or "no tailscaled log"
 
 
+TAILNET_TARGETS = "/run/dns-tailnet/targets.json"
+
+with subtest("the tailnet probe has no target before the nuc joins"):
+    # The unit writing the probe's target runs on a timer from boot; until
+    # tailscaled has an address, the file lists no target and the probe has
+    # nothing to ask (#225).
+    nuc.wait_until_succeeds(f"test -f {TAILNET_TARGETS}", timeout=180)
+    assert json.loads(nuc.succeed(f"cat {TAILNET_TARGETS}")) == [], nuc.succeed(f"cat {TAILNET_TARGETS}")
+
 with subtest("the nuc joins the tailnet from its auth key file"):
     nuc.wait_for_unit("tailscaled.service")
     # Join once the nuc has finished booting. On CI a join during the boot
@@ -128,7 +137,7 @@ with subtest("ops logs in over the tailnet by the nuc's MagicDNS name"):
     print(f"SSH_CONNECTION: {conn}")
     assert conn[2] == NUC_TS_IP, conn
 
-with subtest("a full TCP scan over the tailnet finds SSH, the peer API and Serve"):
+with subtest("a full TCP scan over the tailnet finds SSH, DNS, the peer API and Serve"):
     nuc.wait_for_open_port(8080)
     # Grafana, published on the tailnet by Tailscale Serve (#25). Like the peer
     # API, Serve answers inside tailscaled, so the firewall never sees it;
@@ -154,11 +163,12 @@ with subtest("a full TCP scan over the tailnet finds SSH, the peer API and Serve
     PEERAPI = peerapi[0]
     # Alone a scan takes about 2.5 minutes. On CI runners a dropped probe
     # once missed the peer API port (#109's first run), so the scan is
-    # repeated, up to three times, until one scan finds exactly SSH, the peer
-    # API and Serve. Any other port, in any scan, fails the test at once. Three
+    # repeated, up to three times, until one scan finds exactly SSH, DNS
+    # (redirected to Blocky since #225), the peer API and Serve. Any other
+    # port, in any scan, fails the test at once. Three
     # stalled scans (10 minutes each, no ports reported) still fail well
     # within the test's one-hour limit.
-    expected = {22, PEERAPI, 3000}
+    expected = {22, 53, PEERAPI, 3000}
     for attempt in range(1, 4):
         out = client.succeed(
             f"nmap -Pn -p- -T4 --max-retries 1 --host-timeout 10m {NUC_TS_IP}"
@@ -171,26 +181,26 @@ with subtest("a full TCP scan over the tailnet finds SSH, the peer API and Serve
         print(f"scan {attempt} found {sorted(found)}, not all known ports")
     assert found == expected, sorted(found)
 
-with subtest("DNS answers the LAN, not the tailnet"):
-    # Port 53 joins SSH and the rest among the ports the tailnet must not
-    # reach. Checked here, before any access policy, which would otherwise
-    # close it too. `healthcheck.blocky` is answered by Blocky itself, so the
-    # answer doesn't depend on Unbound, which has no internet here.
-    def query(ip, tcp):
-        return f"dig {'+tcp ' if tcp else ''}+time=2 +tries=1 @{ip} healthcheck.blocky"
+def dns_query(ip, name="healthcheck.blocky", tcp=False, extra=""):
+    return f"dig {'+tcp ' if tcp else ''}+time=2 +tries=1 {extra} @{ip} {name}"
 
+
+with subtest("DNS answers the LAN and, through the redirect, the tailnet"):
+    # Port 53 on the tailnet reaches Blocky's LAN address through the
+    # tailnet-dns table (#225); the access policy, not the firewall, decides
+    # who gets that far (below). Checked here, before any policy.
+    # `healthcheck.blocky` is answered by Blocky itself, so the answer doesn't
+    # depend on Unbound, which has no internet here.
     nuc.wait_for_open_port(53, LAN_IP)
     for tcp in (False, True):
-        # Control: the LAN gets an answer.
-        out = headscale.succeed(query(LAN_IP, tcp))
+        out = headscale.succeed(dns_query(LAN_IP, tcp=tcp))
         assert "status: NOERROR" in out, out
-        # The tailnet gets none: dig exits 9 when no server answers.
-        status, out = client.execute(query(NUC_TS_IP, tcp))
+        out = client.succeed(dns_query(NUC_TS_IP, tcp=tcp))
         print(out)
-        assert status == 9, (status, out)
-    # Blocky listens on the LAN address alone; this is the firewall's half.
-    # The tenant VMs' taps open 53 too, for their own Blocky on 10.88.0.1
-    # (ADR 0013); never tailscale0.
+        assert "status: NOERROR" in out, out
+    # Blocky listens on the LAN address alone; the firewall admits 53 on the
+    # LAN, on tailscale0 (after the redirect) and on the tenant VMs' taps,
+    # for their own Blocky on 10.88.0.1 (ADR 0013).
     rules = nuc.succeed("nft list chain inet nixos-fw input-allow")
     dns_rules = sorted(
         line.strip()
@@ -201,6 +211,9 @@ with subtest("DNS answers the LAN, not the tailnet"):
     assert dns_rules == [
         'iifname "lan0" tcp dport 53 accept',
         'iifname "lan0" udp dport 53 accept',
+        # One rule with SSH's port, which only the tailnet reaches.
+        'iifname "tailscale0" tcp dport { 22, 53 } accept',
+        'iifname "tailscale0" udp dport 53 accept',
         'iifname "vm-tenant-dev" tcp dport 53 accept',
         'iifname "vm-tenant-dev" udp dport 53 accept',
         'iifname "vm-tenant-run" tcp dport 53 accept',
@@ -330,7 +343,8 @@ with subtest("SSH is open on tailscale0 only"):
         for line in rules.split("\n")
         if re.search(r"dport (22\b|\{[^}]*\b22\b)", line)
     )
-    assert ssh_rules == ['iifname "tailscale0" tcp dport 22 accept'], ssh_rules
+    # 53 is the redirected DNS (#225).
+    assert ssh_rules == ['iifname "tailscale0" tcp dport { 22, 53 } accept'], ssh_rules
     # No LAN fallback since #14: sshd listens, but the LAN cannot reach it.
     out = headscale.succeed(f"nmap -Pn -p 22 {LAN_IP}")
     print(out)
@@ -363,3 +377,114 @@ with subtest("stopping the Serve unit removes the port"):
     # Control: started again, it answers again.
     nuc.succeed("systemctl start tailscale-serve-grafana.service")
     client.wait_until_succeeds(f"curl -fsS -m 5 -o /dev/null {url}", timeout=60)
+
+
+# DNS over the tailnet, ticket #225. The policy so far grants test@ TCP 22
+# and 3000.
+def policy_ports(tcp_ports, dns):
+    acls = [
+        {
+            "action": "accept",
+            "src": ["test@"],
+            "proto": "tcp",
+            "dst": [f"tag:server:{tcp_ports}"],
+        }
+    ]
+    if dns:
+        # No proto: UDP and TCP, as the runbook's udp:53 and tcp:53.
+        acls.append({"action": "accept", "src": ["test@"], "dst": ["tag:server:53"]})
+    set_policy(acls)
+
+
+with subtest("a policy without port 53 closes DNS over the tailnet"):
+    # As for a share recipient, who gets the game port alone.
+    policy_ports("22,25565", dns=False)
+    client.wait_until_fails(dns_query(NUC_TS_IP), timeout=60)
+    for tcp in (False, True):
+        status, out = client.execute(dns_query(NUC_TS_IP, tcp=tcp))
+        print(out)
+        # dig exits 9 when no server answers.
+        assert status == 9, (status, out)
+
+with subtest("a policy granting port 53 gets Blocky's answers over the tailnet"):
+    policy_ports("22,25565", dns=True)
+    # Waits on a declared name, not healthcheck.blocky: Blocky answers that one
+    # before it looks up who is asking, and a client's first real lookup waits
+    # for that name.
+    client.wait_until_succeeds(dns_query(NUC_TS_IP, "tailnet-check.home.arpa"), timeout=60)
+    for tcp in (False, True):
+        out = client.succeed(dns_query(NUC_TS_IP, "tailnet-check.home.arpa", tcp, "+short")).split()
+        assert out == ["192.0.2.53"], out
+        out = client.succeed(dns_query(NUC_TS_IP, "ad.test", tcp, "+short")).split()
+        assert out == ["0.0.0.0"], out
+
+
+def tailnet_name_of(ip):
+    # What Tailscale's own resolver calls an address, asked on the nuc.
+    out = nuc.succeed(f"dig +short +time=3 -x {ip} @100.100.100.100").strip()
+    assert out, f"no name for {ip}"
+    return out.rstrip(".")
+
+
+with subtest("the query log names tailnet clients"):
+    CLIENT_NAME = tailnet_name_of(CLIENT_TS_IP)
+    print(f"client's tailnet name: {CLIENT_NAME}")
+    nuc.wait_until_succeeds(
+        "sudo -u postgres psql -At blocky -c "
+        "\"select 1 from log_entries where question_name like 'tailnet-check.home.arpa%'\" | grep -qx 1",
+        timeout=120,
+    )
+    rows = nuc.succeed(
+        "sudo -u postgres psql -At blocky -c "
+        "\"select distinct client_ip, client_name from log_entries where question_name like 'tailnet-check.home.arpa%'\""
+    ).split()
+    print(rows)
+    assert rows == [f"{CLIENT_TS_IP}|{CLIENT_NAME}"], rows
+
+with subtest("clients cannot read tailnet names through Blocky"):
+    # Control: the name exists, from the nuc's own Tailscale resolver.
+    nuc_name = tailnet_name_of(NUC_TS_IP)
+    for ip in (NUC_TS_IP, CLIENT_TS_IP):
+        status, out = client.execute(dns_query(NUC_TS_IP, extra=f"-x {ip}", name=""))
+        print(out)
+        # An answer came back (not a timeout), and it names nothing.
+        assert status == 0, (status, out)
+        assert "ANSWER SECTION" not in out, out
+        assert nuc_name not in out, out
+
+with subtest("dns-watch labels tailnet clients by name"):
+    client.succeed(dns_query(NUC_TS_IP, "threat.test", extra="+short"))
+    metric = f'homeserver_dns_threat_blocks{{client="{CLIENT_NAME}",domain="threat.test"}}'
+    nuc.wait_until_succeeds(
+        f"grep -F '{metric}' /var/lib/prometheus-node-exporter-text/dns-watch.prom", timeout=180
+    )
+
+
+def prom_value(query):
+    out = nuc.succeed(
+        f"curl -sfG --data-urlencode 'query={query}' http://127.0.0.1:9090/api/v1/query"
+    )
+    result = json.loads(out)["data"]["result"]
+    return [r["value"][1] for r in result]
+
+
+def wait_prom(query, want, timeout=600):
+    def check(_):
+        got = prom_value(query)
+        print(f"{query} = {got}")
+        return got == [want]
+
+    retry(check, timeout_seconds=timeout)
+
+
+with subtest("the tailnet path is probed"):
+    # The timer runs every minute.
+    nuc.wait_until_succeeds(f"grep -q nuc-tailnet {TAILNET_TARGETS}", timeout=120)
+    targets = json.loads(nuc.succeed(f"cat {TAILNET_TARGETS}"))
+    assert targets == [{"targets": [NUC_TS_IP], "labels": {"server": "nuc-tailnet"}}], targets
+    wait_prom('probe_success{job="dns_resolve",server="nuc-tailnet"}', "1")
+    wait_prom('probe_success{job="dns_blocked",server="nuc-tailnet"}', "1")
+    # Negative control: without the output chain the probe's lookups to the
+    # nuc's own tailnet address reach nothing.
+    nuc.succeed("nft delete chain ip tailnet-dns output")
+    wait_prom('probe_success{job="dns_resolve",server="nuc-tailnet"}', "0")
