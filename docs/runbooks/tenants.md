@@ -347,6 +347,11 @@ reachable. Nothing refreshes it while the lookup fails, so write it again when
 the provider changes it, and after each reboot. A lookup that works again
 replaces it.
 
+The script refuses a private address, or one from 100.64 to 100.127, and the
+VMs stay offline. If the console shows one of those, the provider shares its
+public address between customers (carrier-grade NAT, network address
+translation): write the address another "what is my IP" page reports instead.
+
 ### DNS
 
 The VMs have a Blocky of their own, `blocky-tenant`, on 10.88.0.1 (also on
