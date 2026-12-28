@@ -36,6 +36,7 @@ let
 in
 {
   imports = [
+    ./client-names.nix
     ./querylog.nix
     ./tailnet.nix
     ./unbound.nix
@@ -148,9 +149,9 @@ in
           "home.arpa" = router;
           "1.168.192.in-addr.arpa" = router;
         };
-        # Device names for the query log, through Unbound, which asks the
-        # router for the LAN's and Tailscale for the tailnet's (./unbound.nix).
-        clientLookup.upstream = "127.0.0.1:${toString cfg.unboundPort}";
+        # Device names for the query log, the router's and Tailscale's
+        # (./client-names.nix).
+        clientLookup.upstream = "127.0.0.1:${toString cfg.clientNamesPort}";
         customDNS.mapping = lib.mapAttrs (_: lib.concatStringsSep ",") cfg.records;
         hostsFile = lib.mkIf (cfg.privateHostsFile != null) {
           sources = [ privateHostsCredential ];

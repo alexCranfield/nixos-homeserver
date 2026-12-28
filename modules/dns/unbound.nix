@@ -5,11 +5,6 @@
 # Security Extensions) signatures with the root trust anchor. It answers
 # Blocky alone, on 127.0.0.1 (./default.nix).
 #
-# It also finds the names of the devices asking, for the query log: Blocky's
-# clientLookup takes one upstream, but the LAN's (local area network's) names
-# are the router's and the tailnet's are Tailscale's. So Blocky asks here, and
-# the reverse zones below are forwarded to whichever knows them.
-#
 # Settings checked against unbound.conf(5) of Unbound 1.26.1.
 {
   config,
@@ -18,17 +13,6 @@
 }:
 let
   cfg = config.homeserver.dns;
-
-  # The LAN's reverse zone, part of 168.192.in-addr.arpa, which Unbound
-  # otherwise answers itself with "no such name".
-  lanZone = "1.168.192.in-addr.arpa.";
-  # The tailnet's: 100.64.0.0/10 is 64 zones, 64.100 to 127.100.
-  tailnetZones = lib.optionals cfg.tailnet.enable (
-    map (n: "${toString n}.100.in-addr.arpa.") (lib.range 64 127)
-  );
-  # Tailscale's own resolver. It answers on the nuc although the nuc doesn't
-  # use Tailscale's DNS settings (`--accept-dns=false`).
-  tailscaleResolver = "100.100.100.100";
 in
 {
   options.homeserver.dns.insecureDomains = lib.mkOption {
@@ -95,9 +79,8 @@ in
         aggressive-nsec = true;
         # DNS rebinding protection: a public name may not answer with a
         # private address, which would let a web page reach devices on the
-        # LAN through the browser. home.arpa goes from Blocky to the
-        # router, not here, so it keeps its own; reverse lookups answer with
-        # names, which this doesn't touch.
+        # LAN through the browser. home.arpa and the LAN's reverse names go
+        # from Blocky to the router, not here, so they keep theirs.
         private-address = [
           "10.0.0.0/8"
           "172.16.0.0/12"
@@ -110,34 +93,12 @@ in
         log-servfail = true;
         # Per-type and per-code counters for the exporter.
         extended-statistics = true;
-        # The forwarded reverse zones are unsigned, and checking that would
-        # need the internet: without this, an outage would lose the names too.
-        domain-insecure = map (domain: ''"${lib.removeSuffix "." domain}."'') (
-          cfg.insecureDomains ++ [ lanZone ] ++ tailnetZones
-        );
+        domain-insecure = map (domain: ''"${lib.removeSuffix "." domain}."'') cfg.insecureDomains;
         # NXDOMAIN (no such name) tells Firefox not to switch on its own DNS
         # over HTTPS, which would go around the blocking. Pi-hole answered
         # this by default.
-        #
-        # The rest lets the forwarded reverse zones past Unbound's built-in
-        # empty ones: `nodefault` removes a built-in zone of exactly that
-        # name, `transparent` opens part of one (unbound.conf(5)).
-        local-zone = [
-          ''"use-application-dns.net." always_nxdomain''
-          ''"${lanZone}" transparent''
-        ]
-        ++ map (zone: ''"${zone}" nodefault'') tailnetZones;
+        local-zone = [ ''"use-application-dns.net." always_nxdomain'' ];
       };
-      settings.forward-zone = [
-        {
-          name = lanZone;
-          forward-addr = config.homeserver.network.router;
-        }
-      ]
-      ++ map (name: {
-        inherit name;
-        forward-addr = tailscaleResolver;
-      }) tailnetZones;
     };
   };
 }

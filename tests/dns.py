@@ -121,28 +121,27 @@ with subtest("negative control: without private-address the LAN address comes ba
 
 with subtest("insecureDomains renders Unbound's domain-insecure"):
     conf = nuc.succeed("cat /etc/unbound/unbound.conf")
-    # Leaving out the forwarded reverse zones, which are always there.
-    def insecure(conf):
-        return [
-            l.strip()
-            for l in conf.splitlines()
-            if "domain-insecure" in l and "in-addr.arpa" not in l
-        ]
-
-    lines = insecure(conf)
+    lines = [l.strip() for l in conf.splitlines() if "domain-insecure" in l]
     print(lines)
     assert lines == ['domain-insecure: "example.test."'], lines
     # Control: the configuration without it has none.
     other = nuc.succeed(
         "cat /run/booted-system/specialisation/unprotected/etc/unbound/unbound.conf"
     )
-    assert insecure(other) == [], other
+    assert "domain-insecure" not in other, other
 
 with subtest("home.arpa and reverse lookups go to the router"):
     assert dig("router.home.arpa") == ROUTER_IP, dig("router.home.arpa")
     ptr = client.succeed(f"dig +short +time=2 +tries=1 @{NUC_IP} -x {NUC_IP}").strip()
     print(f"{NUC_IP} -> {ptr}")
     assert ptr == "nuc.home.arpa.", ptr
+
+with subtest("tailnet addresses have no names, even past Blocky's special-use names"):
+    # Those are off in this test, so this is Unbound's answer: it must know
+    # nothing of the tailnet's names (modules/dns/client-names.nix).
+    out = client.succeed(f"dig +time=2 +tries=1 @{NUC_IP} -x 100.64.0.2")
+    print(out)
+    assert "status: NXDOMAIN" in out, out
 
 with subtest("port 53 is open on the LAN, nothing else is"):
     client.succeed(f"dig +tcp +time=2 +tries=1 @{NUC_IP} example.test")
@@ -240,7 +239,7 @@ with subtest("record what Blocky writes for blocks and NXDOMAIN"):
 
 with subtest("the query log names LAN devices from the router"):
     # The nuc itself, whose DNS probes ask Blocky from its LAN address; the
-    # router calls it nuc.home.arpa. Blocky asks Unbound, which asks the router.
+    # router calls it nuc.home.arpa. Blocky asks dnsmasq, which asks the router.
     nuc.wait_until_succeeds(
         "sudo -u postgres psql -At blocky -c "
         f"\"select distinct client_name from log_entries where client_ip = '{NUC_IP}'\""
