@@ -139,7 +139,7 @@ with subtest("home.arpa and reverse lookups go to the router"):
 with subtest("tailnet addresses have no names, even past Blocky's special-use names"):
     # Those are off in this test, so this is Unbound's answer: it must know
     # nothing of the tailnet's names (modules/dns/client-names.nix).
-    out = client.succeed(f"dig +time=2 +tries=1 @{NUC_IP} -x 100.64.0.2")
+    out = client.succeed(f"dig +time=2 +tries=1 @{NUC_IP} PTR 2.0.64.100.in-addr.arpa")
     print(out)
     assert "status: NXDOMAIN" in out, out
 
