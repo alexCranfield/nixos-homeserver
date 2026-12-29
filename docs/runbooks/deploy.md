@@ -32,7 +32,9 @@ setting differs from comin's default.
   under its own profile, `/nix/var/nix/profiles/system-profiles/comin`, not
   the usual `system` profile, which only `just deploy` moves. The boot menu
   lists both, each up to the ten-generation limit, which applies per profile.
-  comin is set to keep ten (its default is three); the weekly garbage
+  comin is set to keep ten that worked (its default is three), and keeps the
+  others still in its history of 20, failed ones included. The menu shows the
+  ten newest, so failed deploys take places in it. The weekly garbage
   collection also removes most generations older than 14 days from both
   profiles, so with few merges there are fewer.
 - **Do not use `nixos-rebuild --rollback` on the nuc.** It switches to the
