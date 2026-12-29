@@ -89,6 +89,12 @@ in
       }
     ];
     exporter.listen_address = "127.0.0.1";
-    retention.deployment_boot_entry_capacity = 10;
+    retention = {
+      deployment_boot_entry_capacity = 10;
+      # comin's whole history. It must exceed the boot entries plus comin's
+      # defaults of 3 successful and 5 other deployments, 18 here, or
+      # evaluation fails (#235).
+      deployment_capacity = 20;
+    };
   };
 }
