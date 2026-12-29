@@ -263,6 +263,10 @@ pkgs.testers.runNixOSTest {
         settings = {
           interface = "eth1";
           bind-interfaces = true;
+          # Refuse other names at once. Forwarded, they time out, and after
+          # enough of those (the nuc's DNS probes ask every few seconds)
+          # Unbound stops asking the router at all, `ok.test` included.
+          no-resolv = true;
           # A public name, for the tenants' Blocky to resolve.
           address = [ "/ok.test/198.51.100.7" ];
           # A DHCP device's name, as the real router knows them.
