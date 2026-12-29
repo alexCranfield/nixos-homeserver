@@ -78,6 +78,21 @@ The nuc now runs the older generation, but:
   `skipping deployment … has already been deployed` and does nothing (seen in
   the drill below).
 
+- **Except from a generation built before #236 merged.** Its older comin can't
+  read the history the newer one saved, and starts with none. It is then
+  expected to deploy `main`, the broken generation, again within about a
+  minute, and to drop the other comin entries from the boot menu. As soon as
+  it has booted, stop it, and start it again once the revert has merged:
+
+  ```bash
+  ssh nuc 'sudo systemctl stop comin'
+  ssh nuc 'sudo systemctl start comin'   # after the revert has merged
+  ```
+
+  That comin rejects the newer history was tested; what follows from it was
+  read in comin's code, and stopping comin in time has not been tried. This
+  note can go once the menu holds no generation that old.
+
 So revert on GitHub next, as above. The revert builds to a new generation,
 which comin deploys and makes the default. Step 4 is not needed here: the
 reboot restarted comin.
