@@ -79,6 +79,9 @@ in
       hook "comin-post-deployment" cfg.postDeployment
     );
     enable = true;
+    # comin's own package. From 2026-12-22 its module no longer falls back to
+    # it, and expects an overlay that adds `pkgs.comin` instead (#235).
+    package = inputs.comin.packages.${pkgs.stdenv.hostPlatform.system}.comin;
     remotes = [
       {
         name = "origin";
