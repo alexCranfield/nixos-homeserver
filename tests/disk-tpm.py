@@ -75,9 +75,10 @@ with subtest("disko formats and mounts the blank disk"):
     # That adds the installed system as a second boot menu entry; the default
     # stays the test system. Make it the default, as on the NUC.
     # From 26.11 an entry's file name is a hash of its contents, so the entry
-    # is found by its title, which names the specialisation (#221).
+    # is found by its title, which names the specialisation (#221). nixpkgs
+    # from 2026-12-31 adds "(Generation ...)" after that.
     entries = nuc.succeed(
-        "grep -l '^title .* (installed)$' /boot/loader/entries/*.conf"
+        "grep -lE '^title .* \\(installed\\)( \\(|$)' /boot/loader/entries/*.conf"
     ).split()
     assert len(entries) == 1, entries
     entry = entries[0].rsplit("/", 1)[-1]
