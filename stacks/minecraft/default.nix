@@ -36,6 +36,12 @@ in
     # The pack used 14.5 GiB idle, before anyone joined (docs/runbooks/
     # minecraft.md has the timing run).
     resources.memoryMax = "18G";
+    # A mod that fails to load leaves the server's process running, so Docker
+    # does not restart it (#239).
+    startFailure = {
+      service = "server";
+      logLine = "[minecraft/Main]: Failed to start the minecraft server";
+    };
     # Writes paused and flushed, so the snapshot holds a whole world. A
     # stopped server is snapshotted without these.
     snapshot = {

@@ -182,6 +182,7 @@ modules/containers/stack-lib.sh    snapshot names and the configuration copy, sh
 modules/containers/stack-snapshot.sh   takes a nightly or manual snapshot around the stack's hooks
 modules/containers/stack-rollback.sh   lists a stack's snapshots, or rolls its data back to one
 modules/containers/stack-watch.sh  the crash watcher's loop: posts container crashes to Discord
+modules/containers/stack-start-check.sh  restarts a container whose start failed without exiting, a few times at most
 stacks/hello/                      the example stack: compose.yml, and default.nix declaring it
 stacks/minecraft/                  Minecraft with the All the Mods 9 modpack, over Tailscale sharing (ticket 4.1)
 modules/dns/default.nix            Blocky, the LAN's DNS server: lists, local names, the firewall rule for port 53
@@ -240,6 +241,7 @@ tests/stack-data.py                its test script
 tests/dns.nix                       VM test: Blocky, Unbound, the query log, the cap, the probes and every DNS alert, with controls
 tests/dns.py                       its test script
 tests/stack-watch.nix              flake check: the crash watcher's quiet posts and pings at several crash rates
+tests/stack-start-check.nix        flake check: which failed starts are restarted, the limit, and what is left alone
 .sops.yaml                         which age keys can decrypt which files
 secrets/                           sops-encrypted secrets; ciphertext only
 scripts/tickets.py                 ticket definitions; file_issues.py files them

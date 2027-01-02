@@ -45,6 +45,10 @@
 # `up`. `stack-<name>-watch.service` follows Docker's events instead and posts
 # to Discord through modules/base/notify.nix (stack-watch.sh for the rules).
 #
+# Failed starts that do not exit: a stack with a `startFailure` gets
+# `stack-<name>-start-check.timer`, which restarts a container that has logged
+# that its start failed but is still running (stack-start-check.sh, #239).
+#
 # Data: a stack with a `dataDir` gets its own btrfs subvolume and a fixed user
 # and group, set up by `stack-<name>-data.service` (stack-data.nix, ticket 3.3,
 # #24). The unit passes the ids to Compose as STACK_UID and STACK_GID, for
@@ -173,6 +177,35 @@ let
           '';
         };
       };
+      startFailure = lib.mkOption {
+        type = lib.types.nullOr (
+          lib.types.submodule {
+            options = {
+              service = lib.mkOption {
+                type = lib.types.str;
+                description = "The compose service to watch. It must have a healthcheck.";
+              };
+              logLine = lib.mkOption {
+                type = lib.types.str;
+                example = "Failed to start the server";
+                description = "Text the service logs when its start has failed, matched exactly.";
+              };
+              maxRestarts = lib.mkOption {
+                type = lib.types.ints.positive;
+                default = 3;
+                description = "Restarts in a row, with no healthy run between them, before giving up and posting.";
+              };
+            };
+          }
+        );
+        default = null;
+        description = ''
+          For a service whose process can stay running after its start has
+          failed, which Docker's restart policy does not see: restart its
+          container when the current run has logged this line and is not
+          healthy.
+        '';
+      };
       autoStart = lib.mkOption {
         type = lib.types.bool;
         default = true;
@@ -261,6 +294,18 @@ let
       notify.sender
     ];
     text = builtins.readFile ./stack-watch.sh;
+  };
+
+  startChecked = lib.filterAttrs (_: s: s.startFailure != null) cfg;
+  startCheck = pkgs.writeShellApplication {
+    name = "stack-start-check";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.docker
+      pkgs.gnugrep
+      pkgs.systemd
+    ];
+    text = builtins.readFile ./stack-start-check.sh;
   };
 
   # `up` under the stack's lock, which the snapshot and the rollback also take,
@@ -356,7 +401,47 @@ in
       }
     ) cfg;
 
+    assertions = lib.mapAttrsToList (name: stack: {
+      assertion = lib.elem stack.startFailure.service stack.services;
+      message = "homeserver.stacks.${name}: startFailure.service is not one of the stack's services.";
+    }) startChecked;
+
+    # Every minute, also while the stack's unit is still starting.
+    systemd.timers = lib.mapAttrs' (
+      name: _:
+      lib.nameValuePair "stack-${name}-start-check" {
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnBootSec = "1min";
+          OnUnitInactiveSec = "1min";
+        };
+      }
+    ) startChecked;
+
     systemd.services = lib.mkMerge [
+      (lib.mapAttrs' (
+        name: stack:
+        lib.nameValuePair "stack-${name}-start-check" {
+          description = "Restart the ${name} stack's container if its start failed";
+          after = [ "docker.service" ];
+          serviceConfig = {
+            Type = "oneshot";
+            ExecStart = lib.escapeShellArgs [
+              (lib.getExe startCheck)
+              "${name}-${stack.startFailure.service}-1"
+              "stack-${name}.service"
+              stack.startFailure.logLine
+              (toString stack.startFailure.maxRestarts)
+            ];
+            # The count of restarts, kept between runs.
+            RuntimeDirectory = "stack-start-check/${name}";
+            RuntimeDirectoryPreserve = true;
+            # Longer than the stack's own start, which it may wait for.
+            TimeoutStartSec = "20min";
+          };
+        }
+      ) startChecked)
+
       (lib.mapAttrs' (
         name: stack:
         lib.nameValuePair "stack-${name}" {
@@ -458,6 +543,7 @@ in
 
     homeserver.notify.units =
       map (name: "stack-${name}") (lib.attrNames cfg)
+      ++ map (name: "stack-${name}-start-check") (lib.attrNames startChecked)
       ++ lib.optionals (notify.webhookFile != null) (
         lib.concatMap (name: [
           "stack-${name}-data"

@@ -14,6 +14,7 @@ itself is in [docker.md](docker.md).
 | Its files | `/etc/stacks/<name>/`: `compose.yml` as written, `override.yml` generated, `.env` linked to the sops secret |
 | Its containers | named `<name>-<service>-1`, in `stack-<name>.slice`, which holds the memory and CPU (central processing unit) limits |
 | Its crash watcher | `stack-<name>-watch.service`, which posts container crashes to Discord |
+| Its start check, if it sets `startFailure` | `stack-<name>-start-check.timer`, which restarts a container whose start failed without exiting |
 | Its public ports | the `stack-ports` nftables table, on the forward path |
 
 ```bash
@@ -172,6 +173,33 @@ that keeps failing still fails the unit, which posts, about 30 seconds
 later than it used to. The same goes for a deploy, which reloads the unit: a
 container that fails once and then runs deploys without a post, and the
 switch waits the extra 30 seconds.
+
+### A start that fails without exiting
+
+Some servers log that they failed to start and then keep running. Docker
+sees a running container and leaves it, and `--wait` waits out the
+healthcheck's start period. A stack can name the line its service logs in
+that case (#239):
+
+```nix
+startFailure = {
+  service = "server";   # needs a healthcheck
+  logLine = "[minecraft/Main]: Failed to start the minecraft server";
+};
+```
+
+Every minute, `stack-<name>-start-check.service` restarts that container if
+its current run has logged the line and it is not healthy. A container that
+is healthy, or only slow, is left alone. After three restarts in a row
+(`maxRestarts`) with no healthy run between them it stops trying, and that
+run of the check fails, which posts to Discord once. It starts counting
+again after a healthy run or a reboot. If the stack's own unit failed in the
+meantime, the check starts it once the container is healthy.
+
+```bash
+journalctl -u stack-<name>-start-check --grep restart   # what it did, and when
+sudo docker restart <name>-<service>-1                  # by hand, after it has given up
+```
 
 A deploy that restarts Docker leaves stacks running: the unit wants Docker
 but does not require it, and `live-restore` keeps the containers through the

@@ -55,6 +55,37 @@ let
             - "0.0.0.0:8084:8084/udp"
     '';
 
+  # A container that behaves as its run number `n` says: 1 exits, 2 logs that
+  # its start failed and hangs, 3 and up serve. Its health stays "starting"
+  # for 15 minutes, as Minecraft's does.
+  hangs =
+    n:
+    pkgs.writeText "compose.yml" ''
+      services:
+        web:
+          image: probe:test
+          pull_policy: never
+          command:
+            - sh
+            - -c
+            - |
+              echo run >> /state/runs
+              case ${n} in
+                1) exit 1 ;;
+                2) echo "[main/ERROR]: Failed to start the server"; exec sleep 100000 ;;
+                *) exec httpd -f -p 8080 -h /etc ;;
+              esac
+          healthcheck:
+            test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/hostname"]
+            interval: 2s
+            start_period: 15m
+            start_interval: 1s
+          volumes:
+            - state:/state
+      volumes:
+        state: {}
+    '';
+
   # Stands in for Discord, as in tests/notify.nix, keeping each post in
   # /tmp/webhook inside the VM.
   port = 8099;
@@ -152,6 +183,29 @@ let
       autoStart = false;
       after = [ "test-setup.service" ];
     };
+    # As Minecraft on 2027-01-02 (#239): the first run exits, the second says
+    # it failed and hangs, the third works. Each run adds a line to its volume.
+    hung = {
+      composeFile = hangs "$$(wc -l < /state/runs)";
+      services = [ "web" ];
+      startFailure = {
+        service = "web";
+        logLine = "Failed to start the server";
+      };
+      autoStart = false;
+      after = [ "test-setup.service" ];
+    };
+    # Always hangs.
+    hopeless = {
+      composeFile = hangs "2";
+      services = [ "web" ];
+      startFailure = {
+        service = "web";
+        logLine = "Failed to start the server";
+      };
+      autoStart = false;
+      after = [ "test-setup.service" ];
+    };
     unbound = {
       composeFile = pkgs.writeText "compose.yml" ''
         services:
@@ -213,6 +267,12 @@ pkgs.testers.runNixOSTest {
     # The LAN's DNS server would bind the real nuc's address, which this VM
     # doesn't have; tests/dns.nix covers it.
     homeserver.dns.listenAddresses = lib.mkForce [ ];
+
+    # Every 10 seconds, not every minute, to keep the test short.
+    systemd.timers = lib.genAttrs [ "stack-hung-start-check" "stack-hopeless-start-check" ] (_: {
+      timerConfig.OnUnitInactiveSec = lib.mkForce "10s";
+      timerConfig.AccuracySec = "1s";
+    });
 
     # What the registry and sops-nix do on the real host.
     systemd.services.test-setup = {
