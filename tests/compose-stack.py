@@ -94,6 +94,46 @@ with subtest("a stack that keeps failing still fails, and posts"):
     # Its container would go on restarting under `unless-stopped`.
     nuc.succeed("docker rm -f broken-web-1")
 
+with subtest("a start that fails without exiting is restarted, and the stack ends active (#239)"):
+    check = "stack-hung-start-check"
+    # Control: with the check off, the second run stays stuck.
+    nuc.succeed(f"systemctl stop {check}.timer")
+    nuc.succeed("systemctl start --no-block stack-hung.service")
+    nuc.wait_until_succeeds("docker logs hung-web-1 2>&1 | grep 'Failed to start'", timeout=60)
+    time.sleep(45)
+    runs = "docker exec hung-web-1 wc -l /state/runs"
+    assert nuc.succeed(runs).split()[0] == "2"
+    assert nuc.succeed("docker inspect -f '{{.State.Health.Status}}' hung-web-1").strip() == "starting"
+    nuc.fail("systemctl is-active stack-hung.service")
+    nuc.succeed(f"systemctl start {check}.timer")
+    nuc.wait_until_succeeds("systemctl is-active stack-hung.service", timeout=180)
+    nuc.wait_for_unit("stack-hung-watch.service")
+    print(nuc.succeed(f"journalctl -u {check} -u stack-hung -o cat"))
+    assert nuc.succeed(runs).split()[0] == "3"
+    # Healthy, so it is left alone, though its log still has the line.
+    nuc.succeed("docker logs hung-web-1 2>&1 | grep 'Failed to start'")
+    before = containers("hung")
+    time.sleep(25)
+    assert containers("hung") == before, (before, containers("hung"))
+    assert failure_posts(f"{check}.service") == []
+
+with subtest("a start that keeps failing is restarted three times, then left alone, and posts once"):
+    nuc.succeed("systemctl start --no-block stack-hopeless.service")
+    nuc.wait_until_succeeds(
+        "journalctl -u stack-hopeless-start-check -o cat | grep 'after 3 restarts'", timeout=240
+    )
+    nuc.wait_until_succeeds(
+        "grep -l 'stack-hopeless-start-check.service failed' /tmp/webhook/*.json", timeout=60
+    )
+    before = containers("hopeless")
+    time.sleep(25)
+    assert containers("hopeless") == before, (before, containers("hopeless"))
+    restarts = nuc.succeed("journalctl -u stack-hopeless-start-check -o cat | grep -c 'restarting it'")
+    assert restarts.strip() == "3", restarts
+    assert len(failure_posts("stack-hopeless-start-check.service")) == 1
+    nuc.succeed("systemctl stop stack-hopeless.service stack-hopeless-start-check.timer")
+    nuc.succeed("docker rm -f hopeless-web-1")
+
 with subtest("files land in /etc/stacks, and .env is not in the store"):
     nuc.succeed("test -f /etc/stacks/fixture/compose.yml")
     nuc.succeed("test -f /etc/stacks/fixture/override.yml")

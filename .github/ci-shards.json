@@ -7,6 +7,7 @@
       "devshell-nix-matches-server",
       "compose-check",
       "stack-watch",
+      "stack-start-check",
       "alert-rules",
       "alert-relay",
       "tenant-names",

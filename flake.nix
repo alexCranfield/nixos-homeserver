@@ -317,6 +317,10 @@
         # and pings at most once, at the crash cadences it lists.
         stack-watch = import ./tests/stack-watch.nix { inherit pkgs; };
 
+        # #239: a start that failed without exiting is restarted, at most
+        # three times; slow and healthy containers are left alone.
+        stack-start-check = import ./tests/stack-start-check.nix { inherit pkgs; };
+
         # Ticket #27: every alert rule is valid, fires once its
         # condition has held for its duration, and stays quiet short of it.
         alert-rules = import ./tests/alert-rules.nix { inherit pkgs; };

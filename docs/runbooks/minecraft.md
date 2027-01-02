@@ -265,6 +265,24 @@ server waits on a thread that one of the pack's mods leaves running, until
 it exits on its own; `stop_grace_period` allows 75 seconds before Docker
 kills it, by which time everything is saved.
 
+## When loading fails
+
+If a mod fails to load, the server logs `[minecraft/Main]: Failed to start
+the minecraft server` and its process stays running, doing nothing.
+`stack-minecraft-start-check` looks for that line every minute and restarts
+the container, up to three times in a row, then posts to Discord
+([stacks.md](stacks.md#a-start-that-fails-without-exiting), #239). To see
+what it did, and the error:
+
+```bash
+journalctl -u stack-minecraft-start-check --grep restart
+sudo ls -t /srv/data/minecraft/crash-reports | head
+```
+
+If it gave up, the cause is probably not a passing one: read the newest
+crash report before restarting by hand with
+`sudo docker restart minecraft-server-1`.
+
 ## Record
 
 | Event | Result |
@@ -277,3 +295,4 @@ kills it, by which time everything is saved.
 | Access over Tailscale | 2026-10-25, after the tailnet policy gained `tcp:25565` (#135). The nuc's packet filter then had two rules: Alex's devices to 22 and 25565, and shared users to 25565 only. Alex joined from his own device at 17:47; the nuc logged `stack-port accept 25565/tcp IN=tailscale0` |
 | A friend through a share | 18:13, two friends who had accepted shares connected; both source addresses matched the shared-users rule. The one whitelisted in #148 joined. The other, not yet listed, was turned away: `You are not white-listed on this server!`. #149 added them; it deployed at 18:19:46 (91 s from recreate to healthy) |
 | Offline chunk loading | 2026-10-28, with nobody online (#165). One team, three members, had 15 force-loaded chunks, 11 in the overworld and 4 in the Nether. Before: `execute if loaded` failed at a force-loaded chunk in each, as at an unclaimed chunk far away. The stack stopped in 5 s, with every dimension reporting `All chunks are saved`; the two values set; healthy again 92 s after the start, and the whitelist sync ran. The mod rewrote the file at start and kept both. After: both force-loaded chunks passed, the far chunk still failed. With nobody on, before, then five minutes after the start (so the later figures may settle lower): overworld tick time 2.08 to 10.52 ms, all dimensions 3.42 to 11.76 ms, 20 TPS (ticks per second) throughout; CPU 8 % to 35 %. Memory not comparable, as the JVM (Java virtual machine) had just restarted |
+| Loading failed at boot | 2027-01-02, after a reboot (#239). The first run died on the CurseForge lookup, as in #227; the second logged `Failed to start the minecraft server` at 15:49:33, from an `ArrayIndexOutOfBoundsException` in Zeta (the Quark mod's library) while mods registered, and hung. `docker restart` by hand at 15:54:53; up at 15:56:27, with nothing changed. Not seen in the three boots before |
